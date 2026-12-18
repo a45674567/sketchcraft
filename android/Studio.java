@@ -24,7 +24,7 @@ public final class Studio extends Activity {
     private PenInput pen;
     private SQLiteDatabase db;
     private ValueCallback<Uri[]> picker;
-    private byte[] pending;
+    private volatile byte[] pending;
     private static final String ROOT="https://local.sketchcraft.invalid/";
     private void notice(String text){runOnUiThread(()->Toast.makeText(this,text,Toast.LENGTH_LONG).show());}
 
@@ -77,15 +77,50 @@ public final class Studio extends Activity {
                 return true;
             }catch(RuntimeException e){return false;}
         }
-        @JavascriptInterface public void exportFile(String name,String mime,String data){
-            byte[] file=Base64.decode(data,Base64.DEFAULT);
+        // HEIF and AVIF support depends on the tablet image codecs.
+        @JavascriptInterface public String decodePhoto(String encoded){
+            if(android.os.Build.VERSION.SDK_INT<28 || encoded.length()>22000000)return "";
+            try{return PhotoReader.decode(Base64.decode(encoded,Base64.DEFAULT));}
+            catch(IOException|RuntimeException badPhoto){return "";}
+        }
+        // The bridge thread assembles bounded chunks, avoiding a whole-file
+        // Base64 string (and multiple copies of it) in the Java heap.
+        private byte[] transfer;
+        private int written;
+        @JavascriptInterface public void cancelExport(){transfer=null;written=0;}
+        @JavascriptInterface public boolean exportChunk(String name,String mime,int size,int offset,String data){
+            if(pending!=null || size<1 || size>64000000 || data.length()>524288)return false;
+            if(offset==0){transfer=new byte[size];written=0;}
+            if(transfer==null || transfer.length!=size || written!=offset)return false;
+            byte[] chunk=Base64.decode(data,Base64.DEFAULT);
+            if(chunk.length==0 || chunk.length>size-written)return false;
+            System.arraycopy(chunk,0,transfer,written,chunk.length);
+            written+=chunk.length;
+            if(written<size)return true;
+            pending=transfer;
+            cancelExport();
             runOnUiThread(()->{
-                if(pending!=null)return;
-                pending=file;
                 Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType(mime).putExtra(Intent.EXTRA_TITLE,name.replace('/','_'));
                 try{startActivityForResult(intent,2);}catch(ActivityNotFoundException e){pending=null;notice("File picker unavailable");}
             });
+            return true;
+        }
+    }
+    private static final class PhotoReader {
+        static String decode(byte[] bytes) throws IOException {
+            android.graphics.ImageDecoder.Source source=android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes));
+            android.graphics.Bitmap image=android.graphics.ImageDecoder.decodeBitmap(source,(decoder,info,src)->{
+                int w=info.getSize().getWidth(),h=info.getSize().getHeight();
+                double scale=Math.min(1,Math.min(4096.0/Math.max(w,h),Math.sqrt(12000000.0/w/h)));
+                decoder.setTargetSize(Math.max(1,(int)(w*scale)),Math.max(1,(int)(h*scale)));
+                decoder.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);
+            });
+            try{
+                ByteArrayOutputStream out=new ByteArrayOutputStream();
+                if(!image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out)||out.size()>23000000)return "";
+                return Base64.encodeToString(out.toByteArray(),Base64.NO_WRAP);
+            }finally{image.recycle();}
         }
     }
     @Override protected void onCreate(Bundle state){

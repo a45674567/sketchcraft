@@ -61,14 +61,36 @@ function writeStore(s) {
     t.onabort = () => fail(t.error);
   });
 }
-async function download(blob, name) {
-  if (native) {
+function blobBase64(blob) {
+  return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () =>
-      native.exportFile(name, blob.type, reader.result.split(",")[1]);
+    reader.onload = () => resolve(reader.result.split(",")[1]);
+    reader.onerror = () => reject(Error("Could not read file data"));
     reader.readAsDataURL(blob);
-    return;
+  });
+}
+let transferring = false;
+async function sendExport(bridge, blob, name) {
+  if (transferring) throw Error("Finish saving the current file first");
+  if (!blob.size || blob.size > 64000000)
+    throw Error("Choose a file up to 64 MB");
+  transferring = true;
+  const step = 384 * 1024;
+  try {
+    for (let offset = 0; offset < blob.size; offset += step) {
+      const data = await blobBase64(blob.slice(offset, offset + step));
+      if (!bridge.exportChunk(name, blob.type, blob.size, offset, data))
+        throw Error("Unable to prepare export");
+    }
+  } catch (error) {
+    bridge.cancelExport();
+    throw error;
+  } finally {
+    transferring = false;
   }
+}
+async function download(blob, name) {
+  if (native) return sendExport(native, blob, name);
   let a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = name;

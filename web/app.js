@@ -441,7 +441,7 @@ const grain = canvas(180, 180);
   g.putImageData(im, 0, 0);
 }
 let buffer = canvas(1, 1);
-function scene(c, visible, preview = false) {
+function scene(c, visible, preview = false, includeGrain = true) {
   if (buffer.width !== c.canvas.width || buffer.height !== c.canvas.height)
     buffer = canvas(c.canvas.width, c.canvas.height);
   const b = buffer.getContext("2d"),
@@ -465,7 +465,7 @@ function scene(c, visible, preview = false) {
     c.drawImage(buffer, 0, 0);
   }
   c.restore();
-  if (doc.grain) {
+  if (includeGrain && doc.grain) {
     c.save();
     c.globalCompositeOperation = "overlay";
     c.fillStyle = c.createPattern(grain, "repeat");
@@ -1195,17 +1195,8 @@ window.onblur = () => {
   if (!committing) gesture = null;
   invalidate();
 };
-function png() {
-  let out = canvas(doc.width, doc.height),
-    c = out.getContext("2d");
-  c.fillStyle = doc.paper;
-  c.fillRect(0, 0, doc.width, doc.height);
-  scene(c);
-  out.toBlob((b) =>
-    b ? download(b, doc.name + ".png") : toast("PNG export failed"),
-  );
-}
-function svg() {
+async function svg(compressed = false) {
+  const name = doc.name;
   const { width: w, height: h } = doc;
   let s =
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' +
@@ -1216,7 +1207,7 @@ function svg() {
     w +
     '" height="' +
     h +
-    '"><rect width="100%" height="100%" fill="' +
+    '"><rect id="sketchcraft-paper" width="100%" height="100%" fill="' +
     doc.paper +
     '"/>';
   for (let l of doc.layers.slice().reverse()) {
@@ -1282,9 +1273,13 @@ function svg() {
       }
     s += "</g>";
   }
+  const blob = new Blob([s + "</svg>"], { type: "image/svg+xml" });
+  if (!compressed) return download(blob, name + ".svg");
+  if (blob.size > 32000000) throw Error("SVG exceeds the 32 MB import limit");
+  const stream = blob.stream().pipeThrough(new CompressionStream("gzip"));
   return download(
-    new Blob([s + "</svg>"], { type: "image/svg+xml" }),
-    doc.name + ".svg",
+    new Blob([await new Response(stream).blob()], { type: "application/gzip" }),
+    name + ".svgz",
   );
 }
 function project() {
@@ -1292,6 +1287,7 @@ function project() {
 }
 function replaceDoc(d) {
   change(d, 0);
+  if (doc !== d) return;
   setTool("ink");
   resetView();
 }
@@ -1316,52 +1312,10 @@ function newDoc() {
     "Create",
   );
 }
-function fileOpen(image = false) {
-  $("file").value = "";
-  $("file").accept = image
-    ? "image/png,image/jpeg,image/webp"
-    : ".sketchcraft,application/zip,application/octet-stream";
-  $("file").onchange = guarded(async () => {
-    let f = $("file").files[0];
-    if (!f) return;
-    if (f.size > 33000000) throw Error("File too large");
-    if (image) {
-      const img = await createImageBitmap(f),
-        k = Math.min(
-          1,
-          doc.width / img.width,
-          doc.height / img.height,
-          3000 / Math.max(img.width, img.height),
-        );
-      let w = Math.max(1, Math.round(img.width * k)),
-        h = Math.max(1, Math.round(img.height * k)),
-        x = (doc.width - w) / 2,
-        y = (doc.height - h) / 2;
-      let temp = canvas(w, h);
-      temp.getContext("2d").drawImage(img, 0, 0, w, h);
-      img.close();
-      let o = {
-        kind: "image",
-        color: "#000000",
-        alpha: 1,
-        box: [x, y, x + w, y + h],
-        tiles: [[x, y, temp.toDataURL().split(",")[1]]],
-      };
-      await decodeTiles(o);
-      append(o);
-      setTool("select");
-    } else {
-      let d = unpack(await f.arrayBuffer());
-      await prepare(d);
-      replaceDoc(d);
-    }
-  });
-  $("file").click();
-}
 function docMenu(e) {
   pop(e.currentTarget, [
     ["plus", "New drawing", newDoc],
-    ["open", "Open project…", () => fileOpen()],
+    ["open", "Open drawing or image…", () => fileOpen()],
     ["save", "Save a copy…", project],
     ["more", "All actions", () => actions()],
     ["quick", "Quick tools", () => quickTools()],
@@ -1373,7 +1327,8 @@ function docMenu(e) {
           change({ ...doc, name: name || doc.name }),
         ),
     ],
-    ["image", "Import image…", () => fileOpen(true)],
+    ["image", "Place image…", () => fileOpen(true)],
+    ["paint", "Brush libraries", () => brushFiles($("doc"))],
     [
       "fit",
       "Artboard settings",
@@ -1410,8 +1365,9 @@ function help() {
       "N starts a Bézier curve. Tap for corners, drag for smooth points. Drag squares to move points and circles to bend segments. Select a line, rectangle, ellipse or curve and choose Edit vector points to reshape it.",
       "A lifts pixels with the lasso. F fills a connected area on the active layer. V selects objects. Drag to move, use + / − to scale, or choose a new color or width. B ink · P pencil · E erase · I eyedropper · 0 fit · Tab hide panels · Q quick tools · C color wheel. Hold the pen tip still to open quick tools, or hold at the end of a stroke to recognize a shape.",
       "Open Brush studio with the brush icon to make presets or edit a selected paint stroke. S smudges the active layer. Use the mask icon by Layers to hide or restore paint. The sun or moon icon changes the interface theme.",
+      "Open drawing or image to edit a file. Place image adds a single reference to the current layer. Export → More formats includes layered PSD and OpenRaster. Keep a SketchCraft copy for editable strokes.",
       "The latest drawing saves locally. Export a .sketchcraft copy before switching projects. PNG and SVG use the paper bounds.",
-      "Engine 0.5 · iro.js, PhotoCraft, Craft Geometry, Vello, wgpu and Rust dependencies.",
+      "Engine 0.6 · iro.js, PhotoCraft, Craft Geometry, Vello, wgpu and Rust dependencies.",
     ],
     () => {
       if (window.bundledLicenses) {
@@ -1557,9 +1513,10 @@ function setup() {
   $("zoom").onclick = () => zoomBy(1 / zoom);
   $("export").onclick = () =>
     pop($("export"), [
-      ["image", "PNG image", png],
+      ["image", "PNG image", () => exportFormat("png")],
       ["ink", "SVG artwork", svg],
       ["save", "SketchCraft project", project],
+      ["more", "More formats…", formatMenu],
     ]);
   $("inspector").onclick = () => togglePanels("hide");
   $("focus").onclick = () => togglePanels("zen");

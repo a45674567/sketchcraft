@@ -17,6 +17,30 @@ The editor opens with an original layered sample. Choose **Alpine Lake → New d
 
 **Only the latest working drawing autosaves.** Export a SketchCraft copy before starting another project, changing browsers or uninstalling. Browser storage availability varies for local files. Undo history stays in memory. There is no account, telemetry or network service.
 
+## File exchange in 0.6.0
+
+Tap the drawing name and choose **Open drawing or image…** to work on a file. Opening replaces the current drawing and can be undone. **Place image…** adds a single movable image to the active layer, even for a layered source. The image tool on the left does the same thing. Choose **Export → More formats…** for additional file types. Processing stays on the device.
+
+| Format | Open | Export |
+| --- | --- | --- |
+| SketchCraft | Native project | Keeps strokes, editable curves, masks, layers and work outside the paper |
+| Photoshop PSD, OpenRaster ORA | Pixel layers with names, offsets, opacity, visibility and supported blends. Complex stacks use the merged preview when available | Separate pixel layers and a paper layer. Mask and eraser results are baked into each layer |
+| PNG, JPEG, WebP, BMP | One image | Paper included. **Transparent PNG** leaves out paper and paper grain |
+| TIFF | First image of supported RGB, indexed or grayscale TIFFs | Uncompressed 8-bit RGB |
+| TGA | True-color or grayscale, raw or RLE | 32-bit with transparency |
+| GIF | First frame | Still image with up to 256 colors |
+| SVG, SVGZ | Simple solid strokes become editable Béziers. Solid fills become paths. More complex artwork opens as one image | Visible paths and embedded images. Pencil, mask and erasure layers become pixels |
+| PDF | Pick one page to rasterize at up to 144 ppi. PDF-compatible Illustrator files use the same reader | One flattened page at 144 ppi |
+| DXF | 2D ASCII lines, unbulged polylines, arcs and circles as editable curves | Visible shape and curve centerlines as R12 polylines. No paint, fills or dimensions |
+| Krita KRA | Merged PNG preview only | Use ORA to exchange layers with Krita |
+| HEIC, HEIF, AVIF | Depends on the browser and Android image decoders | Use PNG, JPEG or WebP |
+
+Keep a **.sketchcraft** master. Color profiles, high bit depth, live text, layer effects and animation do not round-trip through interchange files. Use PSD to exchange pixel layers with Procreate. Native .procreate, .clip and .xcf projects are unsupported. DXF imports fit the geometry with a margin and can scale down large coordinates. Check scale before using the result for fabrication.
+
+File imports are limited to 64 MB. Most artwork imports allow up to 8192 pixels on either side and 16,777,216 pixels in total. Placed images fit the paper and are capped at 3000 pixels on the longest side. The converted drawing must also fit the 32 MB project payload, 48 million embedded pixels and 128 layers. A compressed photo or layered file may exceed these limits after decoding.
+
+**Drawing name → Brush libraries** imports and exports saved Brush studio presets as a .skbrushes file. Duplicate names are skipped and up to 24 custom presets fit on the device.
+
 ## Pen shortcuts in 0.5.1
 
 The original toolbars and shortcuts are still available. Tap the drawing name or open the quick wheel and choose **All actions**. It includes a gesture guide and commands for tools, brush settings, selections, the clipboard, layers, masks, panels, pen settings, files and exports. These work with the S Pen or a finger even when the side panels are hidden. Use the Android keyboard or handwriting input for text fields.
@@ -73,11 +97,12 @@ Open **Brush settings → S Pen & renderer** to check the active renderer. **Vul
 
 ## Build from source
 
-Use a Linux x86-64 host, Git, Python 3.10+, a current stable Rust toolchain (tested with 1.100.1), a C linker, zip and unzip. The bootstrap script checks out exact upstream revisions and prepares ignored library-only workspaces. Source trees are verified against the pinned Git revisions before extraction.
+Use a Linux x86-64 host, Git, Python 3.10+, Node.js 24 with npm, a current stable Rust toolchain (tested with 1.100.1), a C linker, zip and unzip. The bootstrap script checks out exact upstream revisions and prepares ignored library-only workspaces. Source trees are verified against the pinned Git revisions before extraction.
 
 ```sh
 rustup target add wasm32-unknown-unknown aarch64-linux-android
 python3 scripts/upstream.py
+npm ci --ignore-scripts --no-audit --no-fund
 cargo fetch --locked
 cargo test --locked
 scripts/web.sh
@@ -103,6 +128,16 @@ The debug-signed APK is `build/SketchCraft.apk`. A local test keystore is genera
 With Playwright installed and Chromium available, run `node tests/editor.cjs` against the server. Use `CHROMIUM` to override the executable. `SINGLE_FILE=1 node tests/editor.cjs` exercises the bundled HTML through an intercepted localhost response with other requests blocked. The tests write screenshots and exports to the ignored build directory.
 
 Run `node tests/actions.cjs` for the pen wheel, view, hover and narrow-screen actions. Run `node tests/vectors.cjs` for curve, project and multi-touch checks. Run `node tests/benchmark.cjs` to time the offline Chromium editor on 20,000 objects in ten layers. Pass another standalone HTML file as its first argument to compare builds. The benchmark excludes storage writes, GPU presentation and device input latency.
+
+Run `node tests/formats.cjs` after the web build to exercise offline file selection, round-trips, corrupt input handling, undo, brush libraries and the Android export protocol. For independent checks, install Pillow, ReportLab, ezdxf and PyMuPDF in a Python environment and run the following from the project root.
+
+```sh
+python3 tests/interop.py
+EXTERNAL=1 node tests/formats.cjs
+python3 tests/interop.py --verify
+```
+
+To include an independent PSD import, use ImageMagick to run `convert build/external.tif -alpha off -type TrueColor -depth 8 build/external.psd` after generating fixtures. Set `PSD_FIXTURE=1` alongside `EXTERNAL=1` for the browser test.
 
 Run the Android bridge state tests with Node. On a Vulkan host, run the pixel tests separately. After the editor test, you can also replay its Alpine Lake frame at 2560 × 1600 into `build/gpu.png`.
 

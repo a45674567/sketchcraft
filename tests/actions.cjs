@@ -132,7 +132,7 @@ const { chromium } = require("playwright");
     await choice("Gesture guide");
     assert.equal(await run("dismissOverlay()"), true);
     await open("Export");
-    assert.equal(await page.locator("#popup button").count(), 3);
+    assert.equal(await page.locator("#popup button").count(), 4);
     assert.equal(await run("dismissOverlay()"), true);
     await run(
       'penPrefs.button="pan";pen("down",125,484,true);pen("up",165,510)',

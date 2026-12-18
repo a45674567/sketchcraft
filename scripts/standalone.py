@@ -9,9 +9,11 @@ def url(file, mime):
 html=(web/'index.html').read_text()
 html=html.replace('href="style.css"', 'href="'+url('style.css','text/css')+'"')
 html=html.replace('"logo.svg"', '"'+url('logo.svg','image/svg+xml')+'"')
-for script in ['icons','sample','storage','regions','viewport','iro','studio','shapes','painting','vectors','spatial','gestures','actions','pen','app']:
+for script in ['icons','sample','storage','regions','viewport','iro','studio','shapes','painting','vectors','spatial','gestures','actions','pen','formats','layered','vectorio','cad','app']:
     html=html.replace('src="'+script+'.js"', 'src="'+url(script+'.js','text/javascript')+'"')
 payload='window.bundledEngine="'+url('engine.wasm','application/wasm')+'";window.bundledLicenses="'+url('licenses.txt','text/plain')+'";'
+for key in ['codecs','pdfcodec']:
+    payload+='window.'+key+'URL="'+url(key+'.js','text/javascript')+'";'
 html=html.replace('</head>', '<script>'+payload+'</script></head>')
 (root/'build').mkdir(exist_ok=True)
 (root/'build/SketchCraft.html').write_text(html)

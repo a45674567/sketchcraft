@@ -1,4 +1,4 @@
-# Engineering notes · 0.5
+# Engineering notes · 0.6
 
 ## Working implementation
 
@@ -14,9 +14,18 @@ Shape recognition tests straightness against the chord, then compares approximat
 
 The Rust command enum accepts shape, stroke, index, patch and query operations. Shapes use Craft Geometry and Kurbo. Ink, pencil and marker use pressure-scaled outlines. Pencil adds tilt and repeatable grain. Raster stamps are rendered by PhotoCraft on an aligned, locally rebased surface and stored as sparse 256 × 256 PNG tiles per mark. Eraser masks use destination-out composition. R-tree queries cull offscreen objects. The UI owns document ordering and history. A live stroke only enters history when finished. History is limited to 64 steps.
 
-Version 1 projects are ZIP archives with stored manifest.json and document.json entries, CRC checks, bounded dimensions, and embedded PNG data. Stroke points contain x, y, pressure, tilt X, tilt Y and milliseconds. Documents retain both source samples and derived outlines or raster tiles. No external paths are loaded. Unknown versions are refused. SVG export rasterizes layers containing pencil grain or erasures. The sample's decorative paper texture is specific to the canvas and PNG. The current maximum archive payload is 32 MB, with at most 128 layers and 100,000 objects. Reference images are scaled to fit on import.
+Version 1 projects are ZIP archives with stored manifest.json and document.json entries, CRC checks, bounded dimensions, and embedded PNG data. Stroke points contain x, y, pressure, tilt X, tilt Y and milliseconds. Documents retain both source samples and derived outlines or raster tiles. No external paths are loaded. Unknown versions are refused. SVG export rasterizes layers containing pencil grain or erasures. The sample's decorative paper texture is included in the canvas and opaque raster composites. The current maximum archive payload is 32 MB, with at most 128 layers and 100,000 objects. Reference images are scaled to fit on import.
 
 The Android app replaces a chunked SQLite snapshot in one transaction with WAL and full synchronous mode. Desktop browser recovery uses one IndexedDB transaction. These are full snapshots. Large artworks can stall the UI. Save a separate project before switching drawings.
+
+## File exchange
+
+The build bundles local codecs with esbuild and includes their license texts. Both the offline HTML and the APK load the codecs on demand. The file picker checks the input signature, decodes into a candidate document and validates it against the existing storage limits. A completed import uses the normal undo and autosave path. If the drawing changes during conversion, the editor discards the import. Android export transfers at most 384 KiB of raw bytes per bridge call and holds one assembled file for the system picker.
+
+- [ag-psd](https://github.com/Agamnentzar/ag-psd) handles PSD channels. [fflate](https://github.com/101arrowz/fflate) reads OpenRaster archives and Krita previews and compresses PDF output. Layer exports trim each surface to its visible paper bounds, apply masks before layer opacity and include hidden layers. Only a verified solid bottom layer named by SketchCraft is restored as paper.
+- [svgpath](https://github.com/fontello/svgpath) normalizes path commands and transforms. Unsupported paints or structures go through an isolated SVG image decoder. Stroke caps and joins on editable lines follow SketchCraft's rounded style. DXF uses a Y-up coordinate system with one drawing pixel per unit on export. Cubics are adaptively subdivided and arcs are sampled on import.
+- [PDF.js](https://github.com/mozilla/pdf.js) renders a chosen page on a bounded surface. Rendering uses bundled JavaScript without remote fonts, external CMaps or WASM codecs. Some specialized fonts and compressed images may render differently. [tiff](https://github.com/image-js/tiff) reads selected TIFF data and [gifenc](https://github.com/mattdesl/gifenc) quantizes GIF output.
+- The encoders operate in the browser canvas color space. They do not preserve embedded ICC metadata. Decoding large files and rasterizing layers can still block input. Profile peak memory and move heavy work off the UI thread before increasing the limits.
 
 ## Vector editing and large drawings
 
@@ -53,11 +62,11 @@ The offscreen pixel test and synthetic input tests run on a development machine.
 1. Record Android build, WebView version, display refresh rate and battery mode. Upgrade from 0.1 with the same signing key. Verify recovery in airplane mode. Confirm **Vulkan · wgpu** in Brush settings. Compare the same drawing with native rendering off and on. Rotate, enter split screen and background the app during drawing.
 2. Draw slow pressure ramps, tilted pencil shading, dots and fast curves. Check hover alignment, button erasing and picking, palm cancellation, pinch, two-finger undo and three-finger redo. Alternate motion prediction and each pressure curve. Test rapid taps immediately after a raster stroke. Check side-button release in hover, tip-hold fallback and cancellation, then draw and hold each supported shape. Check edge tabs in split screen, and compare the sampling loupe with exported colors. Verify that touch controls still work with a pen.
 3. Switch between device, dark and light themes. Check a custom preset and a masked layer after restart. Compare a smudge over the mask with the exported PNG. Pan beyond the paper. Paint across negative tile boundaries. Rotate and zoom. Verify that project reopen keeps off-paper marks while PNG and SVG crop to the artboard.
-4. Export a project, wait for Saved, force-stop the app and relaunch. Compare against the exported copy. Repeat under storage pressure. Test image import and project opening with the Android file picker.
+4. Export a project, wait for Saved, force-stop the app and relaunch. Compare against the exported copy. Repeat under storage pressure. Test image placement, HEIC decoding, PSD and ORA exchange, multi-page PDF selection and project opening with the Android file picker. Cancel an export, then retry and verify a large TIFF on another device.
 5. Capture 30-minute Perfetto traces for a representative 10,000-stroke document. Report p95 frame time, process and GPU memory, thermal throttling and dropped frames. Measure pen-to-display latency separately with high-speed video. Targets are 16.67 ms per frame and under 20 ms latency. A 100,000-box index query is only a spatial test.
 
 ## Next engineering milestones
 
 - Measure the compatibility canvas and native renderer on device. Add an asynchronous operation journal, a memory-aware tile cache and tiled mipmaps before pursuing production document sizes.
-- Add portable brush libraries, native smudge previews, color management and interoperable imports. Replace the v1 JSON payload with a versioned migration path if introducing compressed binary objects.
-- Port native input to iPadOS, then tackle technical drawing, animation, optional collaboration and plugins. These features have no implementation in 0.5.
+- Add native smudge previews, ICC color management, nested layer groups and editable mask exchange. Replace the v1 JSON payload with a versioned migration path if introducing compressed binary objects.
+- Port native input to iPadOS, then tackle technical drawing, animation, optional collaboration and plugins. The 0.6 DXF reader and writer cover basic planar linework only.
