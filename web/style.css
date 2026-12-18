@@ -1405,3 +1405,96 @@ dialog {
     height: 34px;
   }
 }
+#cameraHint,
+#wheelActions {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 44px;
+  z-index: 5;
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  border: 1px solid var(--line);
+  padding: 0 16px;
+  border-radius: 22px;
+  box-shadow: 0 4px 14px #10282424;
+}
+#cameraHint {
+  top: 12px;
+}
+#wheelActions {
+  min-width: 146px;
+}
+.ring button.aim {
+  background: var(--accent);
+  color: white;
+  box-shadow: 0 0 0 4px var(--mint);
+}
+#popup {
+  max-width: calc(100% - 20px);
+  overscroll-behavior: contain;
+}
+#popup button {
+  height: auto;
+  min-height: 44px;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+#popup input[type="range"] {
+  height: 38px;
+  margin: 0;
+}
+.ring {
+  width: min(248px, 95vw, 100dvh - var(--top) - 66px);
+}
+@media (pointer: coarse) {
+  .edge::after {
+    content: "";
+    position: absolute;
+    inset: 0 -8px;
+  }
+  .layer button {
+    min-width: 36px;
+    height: 40px;
+  }
+  #size,
+  #alpha {
+    height: 32px;
+    margin: 0 0 -8px;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    width: 21px;
+    height: 21px;
+    border-radius: 50%;
+  }
+  #brushControls input[type="range"] {
+    height: 34px;
+  }
+  #curveBar button,
+  #selection button {
+    min-width: 44px;
+    height: 44px;
+  }
+  #penSettings label,
+  #snapSettings label {
+    min-height: 42px;
+  }
+}
+@media (max-width: 850px) {
+  body:not(.hide, .zen) #curveBar,
+  body:not(.hide, .zen) #selection {
+    top: auto;
+    bottom: 12px;
+    z-index: 2;
+  }
+  body:not(.hide, .zen):has(#curveBar:not([hidden]), #selection:not([hidden]))
+    aside {
+    bottom: 78px;
+  }
+  body:not(.hide, .zen):has(#curveBar:not([hidden]), #selection:not([hidden]))
+    #view {
+    display: none;
+  }
+}

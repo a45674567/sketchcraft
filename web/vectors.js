@@ -207,7 +207,8 @@ function beginNode(base) {
   if (!writable()) return;
   const o = selected?.kind === "curve" ? selected : null;
   const p = curveLocal(base.down, o);
-  const tolerance = 12 / (zoom * (o?.scale || 1));
+  const tolerance =
+    (base.type === "touch" ? 22 : 12) / (zoom * (o?.scale || 1));
   const nodes = o?.nodes || [];
   if (nodes.length) {
     const handles = curveHandles(nodes, nodeIndex, o.closed);

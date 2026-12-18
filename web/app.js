@@ -131,6 +131,7 @@ function button(title, symbol, fn) {
   return b;
 }
 function pop(at, rows) {
+  cancelCameraDrag();
   popup.replaceChildren();
   popup.hidden = false;
   for (let [symbol, title, fn] of rows) {
@@ -141,6 +142,10 @@ function pop(at, rows) {
     b.append(title);
     popup.append(b);
   }
+  popup.scrollTop = 0;
+  placePopup(at);
+}
+function placePopup(at) {
   let r = at.getBoundingClientRect(),
     y = r.bottom - $("stage").getBoundingClientRect().top + 6;
   popup.style.left = clamp(r.left, 8, W - popup.offsetWidth - 10) + "px";
@@ -149,7 +154,9 @@ function pop(at, rows) {
 document.addEventListener(
   "pointerdown",
   (e) => {
-    if (!popup.contains(e.target)) popup.hidden = true;
+    // Canvas input is also delivered by the Android pen bridge. Swallow the
+    // dismissing contact in pointer() so a menu tap cannot make a dot.
+    if (e.target !== stage && !popup.contains(e.target)) popup.hidden = true;
   },
   true,
 );
@@ -302,13 +309,26 @@ function resetView() {
   angle = 0;
   invalidate();
 }
+// Keep independent panel choices for tablet and narrow split-screen layouts.
+const inspectorHidden = { wide: false, narrow: true };
 function resize() {
+  const center = ready ? world(W / 2, H / 2) : null;
+  const previous = W <= 850 ? "narrow" : "wide";
   W = stage.clientWidth;
+  const current = W <= 850 ? "narrow" : "wide";
+  if (ready && current !== previous) {
+    inspectorHidden[previous] = document.body.classList.contains("hide");
+    document.body.classList.toggle("hide", inspectorHidden[current]);
+    $("inspector").classList.toggle("on", document.body.matches(".hide,.zen"));
+  }
   H = stage.clientHeight;
   dpr = Math.min(devicePixelRatio, 2);
   stage.width = W * dpr;
   stage.height = H * dpr;
-  resetView();
+  if (center) {
+    popup.hidden = true;
+    anchor(W / 2, H / 2, center, zoom, angle);
+  } else resetView();
 }
 function world(x, y) {
   let a = (x - cx) / zoom,
@@ -676,6 +696,7 @@ async function finish(g) {
 }
 function setTool(t) {
   if (gesture) return;
+  cancelCameraDrag();
   firstNode = null;
   nodeIndex = 0;
   tool = t;
@@ -891,7 +912,11 @@ function pair() {
 function pointer(e) {
   if (!ready || committing) return;
   let { phase, id, x, y, type } = e;
+  if (wheelDrag && wheelDrag.id === id && type === "pen" && phase !== "down")
+    return slideWheel(e);
   if (phase === "cancel") {
+    if (gesture?.mode === "camera" && gesture.id === id)
+      anchor(gesture.x, gesture.y, gesture.down, gesture.z, gesture.a);
     if (gesture?.id === id || gesture?.mode === "pinch") {
       stopSample();
       clearTimeout(gesture.hold);
@@ -902,18 +927,30 @@ function pointer(e) {
     return;
   }
   if (phase === "down") {
-    if (
-      type === "touch" &&
-      penPrefs.guard &&
-      (contactPen !== null || performance.now() < hoverUntil)
-    )
+    if (type === "touch" && (contactPen !== null || gesture?.type === "pen"))
       return;
-    if (gesture?.type === "pen" && type === "touch") return;
-    if (type === "pen" && gesture?.type === "touch") {
-      stopSample();
-      clearTimeout(gesture.hold);
-      contacts.clear();
-      gesture = null;
+    if (!popup.hidden) {
+      popup.hidden = true;
+      return;
+    }
+    if (type === "touch" && penPrefs.guard && performance.now() < hoverUntil) {
+      if (!penPrefs.hoverPan) return;
+      // A single guarded contact cannot draw, pan, sample or invoke history.
+      e.guarded = true;
+      if (!touchPoints().length) {
+        contacts.set(id, e);
+        return;
+      }
+    }
+    if (type === "pen") {
+      if (gesture?.type === "touch") {
+        stopSample();
+        clearTimeout(gesture.hold);
+        gesture = null;
+        invalidate();
+      }
+      for (const [key, value] of contacts)
+        if (value.type === "touch") contacts.delete(key);
     }
     contacts.set(id, e);
     if (
@@ -926,7 +963,19 @@ function pointer(e) {
     let down = world(x, y),
       mode = e.erase ? "erase" : e.pick ? "picker" : tool,
       base = { id, x, y, type, down };
-    if (space || mode === "hand" || (penOnly && type === "touch") || e.middle) {
+    if (cameraArmed) {
+      cancelCameraDrag();
+      gesture = { ...base, mode: "camera", z: zoom, a: angle };
+    } else if (e.actions) {
+      contacts.delete(id);
+      actions(actionAnchor(x, y));
+    } else if (
+      space ||
+      e.pan ||
+      mode === "hand" ||
+      (penOnly && type === "touch") ||
+      e.middle
+    ) {
       gesture = { ...base, mode: "pan", cx, cy };
       holdToSample(gesture);
     } else if (mode === "curve") beginNode(base);
@@ -988,11 +1037,13 @@ function pointer(e) {
   } else {
     const g = gesture;
     if (!contacts.has(id)) return;
+    if (contacts.get(id).guarded) e.guarded = true;
     contacts.set(id, e);
     if (phase === "up") contacts.delete(id);
     if (!g) return;
     if (g.mode === "pinch") return moveMultiTouch(g, phase);
     if (id !== g.id) return;
+    if (g.mode === "camera") return moveCamera(g, x, y, phase);
     if (g.mode === "node") {
       previewNode(g, world(x, y));
       if (phase === "up") endNode(g);
@@ -1107,7 +1158,23 @@ for (let phase of ["down", "move", "up", "cancel"])
           pressure: p.pressure,
           tx: p.tiltX,
           ty: p.tiltY,
-          erase: !!(e.buttons & 34),
+          erase:
+            !!(e.buttons & 34) &&
+            (e.pointerType !== "pen" ||
+              penPrefs.button === "erase" ||
+              !!(e.buttons & 32)),
+          pan:
+            e.pointerType === "pen" &&
+            !!(e.buttons & 2) &&
+            penPrefs.button === "pan",
+          actions:
+            e.pointerType === "pen" &&
+            !!(e.buttons & 2) &&
+            penPrefs.button === "actions",
+          pick:
+            e.pointerType === "pen" &&
+            !!(e.buttons & 2) &&
+            penPrefs.button === "picker",
           middle: e.button === 1,
         });
     }),
@@ -1296,6 +1363,8 @@ function docMenu(e) {
     ["plus", "New drawing", newDoc],
     ["open", "Open project…", () => fileOpen()],
     ["save", "Save a copy…", project],
+    ["more", "All actions", () => actions()],
+    ["quick", "Quick tools", () => quickTools()],
     [
       "pencil",
       "Rename drawing",
@@ -1325,15 +1394,8 @@ function docMenu(e) {
         ),
     ],
     ["grid", "Grid and snapping", gridMenu],
-    [
-      "hand",
-      "Switch handedness",
-      () => {
-        document.body.classList.toggle("lefty");
-        resetView();
-      },
-    ],
-    ["moon", "Appearance", appearanceMenu],
+    ["hand", "Switch handedness", switchHands],
+    ["moon", "Appearance", () => appearanceMenu($("doc"))],
     ["image", "Load sample artwork", () => replaceDoc(alpine())],
     ["help", "Help & licenses", help],
   ]);
@@ -1342,6 +1404,7 @@ function help() {
   modal(
     "SketchCraft",
     [
+      "Open the drawing menu or the quick wheel and choose All actions for pen controls and the gesture guide.",
       "Draw on or beyond the paper. Use the hand or hold Space to pan. Pinch to zoom and rotate. Tap with two or three fingers for undo or redo.",
       "Hold two or three fingers to repeat undo or redo. Swipe three down to cut, copy or paste. Scrub three back and forth to clear the active layer. Tap four to hide panels. Pinch in quickly to fit. In pen-only mode, hold one finger for color.",
       "N starts a Bézier curve. Tap for corners, drag for smooth points. Drag squares to move points and circles to bend segments. Select a line, rectangle, ellipse or curve and choose Edit vector points to reshape it.",
@@ -1386,6 +1449,8 @@ function chooseBrush(t) {
 function setup() {
   loadSnaps();
   setupStudio();
+  document.body.classList.toggle("lefty", !!readSetting("lefty", false));
+  $("cameraHint").onclick = cancelCameraDrag;
   setupPainting();
   setupVectors();
   for (let t of tools) {
@@ -1535,6 +1600,7 @@ function setup() {
       return;
     }
     if (k === "escape") {
+      if (dismissOverlay()) return;
       firstNode = null;
       closeTools();
       stopSample();

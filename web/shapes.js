@@ -244,6 +244,7 @@ function holdAction(g) {
         gesture = null;
         contacts.delete(g.id);
         quickTools(g.x, g.y);
+        if (!$("radial").hidden) wheelDrag = { id: g.id, x: g.x, y: g.y };
         invalidate();
         return;
       }

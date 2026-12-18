@@ -17,6 +17,16 @@ The editor opens with an original layered sample. Choose **Alpine Lake → New d
 
 **Only the latest working drawing autosaves.** Export a SketchCraft copy before starting another project, changing browsers or uninstalling. Browser storage availability varies for local files. Undo history stays in memory. There is no account, telemetry or network service.
 
+## Pen shortcuts in 0.5.1
+
+The original toolbars and shortcuts are still available. Tap the drawing name or open the quick wheel and choose **All actions**. It includes a gesture guide and commands for tools, brush settings, selections, the clipboard, layers, masks, panels, pen settings, files and exports. These work with the S Pen or a finger even when the side panels are hidden. Use the Android keyboard or handwriting input for text fields.
+
+- Hold the tip still with an ink or paint brush, then slide toward a wheel icon and lift. Lifting in place leaves the wheel open. Drag from the wheel center horizontally for size or vertically for opacity. Tap the center to choose a color.
+- Choose **View and panels → Zoom and rotate with the pen**. Touch the point to keep anchored, drag up or down to zoom and sideways to rotate. Lift to resume the previous tool. Rotation and zoom also survive window resizing.
+- In **Pen and gestures**, set the side button to **Hold to pan** or **Open all actions** for pen-only operation. These apply when the button is held before contact. The hover shortcut is separate.
+- Optionally enable **Allow two-finger navigation while hovering** with palm rejection. One contact stays ignored. Two fingers can pan, zoom and rotate if the tablet delivers touch events during hover. History and clear gestures stay disabled for those contacts.
+- Android Back dismisses an open dialog or menu before leaving the editor. Tapping the canvas outside a menu dismisses it without adding a mark.
+
 ## Curves and touch gestures in 0.5
 
 Choose the **Bézier pen** above Line or press N. Tap for corners and drag for smooth points. The second point commits the first segment. Drag a square to move an anchor or a circle to bend the curve. The top bar links or separates handles, inserts a midpoint, removes a point, and opens or closes a path. Choose **Done** or press Enter to finish.
@@ -57,7 +67,7 @@ The clipboard stays inside SketchCraft until the app closes or you copy again. T
 
 Open **Brush settings → S Pen & renderer** to check the active renderer. **Vulkan · wgpu** means the native renderer has presented a frame. If initialization or drawing fails, the compatibility canvas takes over. Turn off native rendering here to compare the two paths.
 
-- Hover to see the brush footprint. Hold the side button before touching down to erase for one stroke. Assign the button to pick a color or ignore it in settings. Android or Samsung shortcuts can intercept button events.
+- Hover to see the brush footprint. Hold the side button before touching down to erase for one stroke. You can reassign it in settings. Android or Samsung shortcuts can intercept button events.
 - Choose light, linear or firm pressure response. Tilt the pencil for broader shading. Finger navigation and the palm guard are on by default on Android.
 - Motion prediction is optional on supported Android 14+ devices. Only real pen samples are saved. Settings persist on this installation.
 
@@ -92,7 +102,7 @@ The debug-signed APK is `build/SketchCraft.apk`. A local test keystore is genera
 
 With Playwright installed and Chromium available, run `node tests/editor.cjs` against the server. Use `CHROMIUM` to override the executable. `SINGLE_FILE=1 node tests/editor.cjs` exercises the bundled HTML through an intercepted localhost response with other requests blocked. The tests write screenshots and exports to the ignored build directory.
 
-Run `node tests/vectors.cjs` for curve, project and multi-touch checks. Run `node tests/benchmark.cjs` to time the offline Chromium editor on 20,000 objects in ten layers. Pass another standalone HTML file as its first argument to compare builds. The benchmark excludes storage writes, GPU presentation and device input latency.
+Run `node tests/actions.cjs` for the pen wheel, view, hover and narrow-screen actions. Run `node tests/vectors.cjs` for curve, project and multi-touch checks. Run `node tests/benchmark.cjs` to time the offline Chromium editor on 20,000 objects in ten layers. Pass another standalone HTML file as its first argument to compare builds. The benchmark excludes storage writes, GPU presentation and device input latency.
 
 Run the Android bridge state tests with Node. On a Vulkan host, run the pixel tests separately. After the editor test, you can also replay its Alpine Lake frame at 2560 × 1600 into `build/gpu.png`.
 

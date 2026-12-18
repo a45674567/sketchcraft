@@ -143,6 +143,7 @@ function stopSample() {
 }
 let lastHover = null;
 function closeTools() {
+  wheelDrag = null;
   $("radial").hidden = true;
 }
 function quickTools(x, y) {
@@ -160,6 +161,7 @@ function quickTools(x, y) {
     x = p.x;
     y = p.y;
   }
+  cancelCameraDrag();
   popup.hidden = true;
   $("cursor").style.display = "none";
   menu.hidden = false;
@@ -169,7 +171,15 @@ function quickTools(x, y) {
   menu.append(ring);
   const r = ring.offsetWidth / 2;
   ring.style.left = clamp(x, r + 6, W - r - 6) + "px";
-  ring.style.top = clamp(y, r + 6, H - r - 6) + "px";
+  const below = y <= H / 2;
+  const middle = clamp(y, r + (below ? 6 : 56), H - r - (below ? 56 : 6));
+  ring.style.top = middle + "px";
+  const more = button("All actions", "more", () => actions(actionAnchor(x, y)));
+  more.id = "wheelActions";
+  more.append("All actions");
+  more.style.top = middle + (below ? r + 6 : -r - 50) + "px";
+  more.style.left = ring.style.left;
+  menu.append(more);
   const choices = [
     "ink",
     "pencil",
@@ -203,6 +213,7 @@ function quickTools(x, y) {
   });
   center.className = "hub";
   center.style.backgroundColor = color;
+  bindHub(center);
   ring.append(center);
   menu.onclick = (e) => {
     if (e.target === menu || e.target === ring) closeTools();
@@ -227,7 +238,7 @@ function togglePanels(which) {
   closeTools();
 }
 function setupStudio() {
-  $("theme").onclick = appearanceMenu;
+  $("theme").onclick = () => appearanceMenu();
   systemNight.addEventListener("change", window.syncTheme);
   window.syncTheme();
   palette = savedColors("palette", palette);
@@ -252,9 +263,9 @@ window.syncTheme = () => {
   native?.darkBars?.(dark);
   if (ready) invalidate();
 };
-function appearanceMenu() {
+function appearanceMenu(at = $("theme")) {
   pop(
-    $("theme"),
+    at,
     [
       ["system", "Use device theme", "panels"],
       ["light", "Light", "sun"],

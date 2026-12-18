@@ -112,7 +112,7 @@ const fs = require("node:fs");
     await run(
       'penBatch([{phase:"hover",type:"pen",x:491,y:380,side:true},{phase:"button",type:"pen",x:491,y:380}])',
     );
-    assert.equal(await page.locator("#radial button").count(), 9);
+    assert.equal(await page.locator("#radial .ring button").count(), 9);
     await page.screenshot({ path: "build/tools.png" });
     await click("#radial .hub");
     await page.waitForSelector("#wheel svg");

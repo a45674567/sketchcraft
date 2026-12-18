@@ -169,6 +169,12 @@ public final class Studio extends Activity {
             }).start();
         }
     }
-    @Override public void onBackPressed(){if(view.canGoBack())view.goBack();else super.onBackPressed();}
+    private void leaveEditor(){super.onBackPressed();}
+    @Override public void onBackPressed(){
+        if(view.canGoBack()){view.goBack();return;}
+        view.evaluateJavascript("typeof dismissOverlay === 'function' && dismissOverlay()",result->{
+            if(!isFinishing()&&!isDestroyed()&&!"true".equals(result))leaveEditor();
+        });
+    }
     @Override protected void onDestroy(){gpu.close();view.destroy();db.close();super.onDestroy();}
 }

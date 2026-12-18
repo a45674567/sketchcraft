@@ -164,6 +164,9 @@
           Done
         </button>
       </div>
+      <button id="cameraHint" class="card" hidden>
+        Drag ↕ zoom · ↔ rotate · Cancel
+      </button>
       <div id="popup" class="card" hidden></div>
       <div id="toast" role="status">Opening studio…</div>
       <input id="file" type="file" hidden />
@@ -346,6 +349,8 @@
             >Side button<select name="button">
               <option value="erase">Hold to erase</option>
               <option value="picker">Pick color</option>
+              <option value="pan">Hold to pan</option>
+              <option value="actions">Open all actions</option>
               <option value="none">Ignore</option>
             </select></label
           >
@@ -354,6 +359,11 @@
           /></label>
           <label
             >Ignore palms near pen<input name="guard" type="checkbox"
+          /></label>
+          <label
+            >Allow two-finger navigation while hovering<input
+              name="hoverPan"
+              type="checkbox"
           /></label>
           <label
             >Use fingers for navigation only<input
@@ -393,6 +403,7 @@
     <script src="spatial.js"></script>
     <script src="vectors.js"></script>
     <script src="gestures.js"></script>
+    <script src="actions.js"></script>
     <script src="pen.js"></script>
     <script src="app.js"></script>
   </body>

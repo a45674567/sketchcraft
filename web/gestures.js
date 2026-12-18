@@ -24,6 +24,7 @@ function startMultiTouch() {
     a: angle,
     start: performance.now(),
     fingers: points.length,
+    guarded: points.some((p) => p.guarded) || !!old?.guarded,
     center: centerOf(points),
     sweeps: points.map((p) => ({ start: p.x, turns: 0, peak: 0, dir: 0 })),
     blocked:
@@ -31,7 +32,7 @@ function startMultiTouch() {
       (old.moved || old.repeated || old.released || old.blocked),
   });
   invalidate();
-  if (!penPrefs.gestures || g.blocked || g.fingers > 3) return;
+  if (!penPrefs.gestures || g.guarded || g.blocked || g.fingers > 3) return;
   function repeat() {
     if (gesture !== g || g.moved || g.released) return;
     g.repeated = true;
@@ -49,7 +50,7 @@ function moveMultiTouch(g, phase) {
     g.released = true;
     if (points.length) return;
     gesture = null;
-    if (g.blocked || g.repeated) return;
+    if (g.guarded || g.blocked || g.repeated) return;
     const elapsed = performance.now() - g.start;
     if (!g.moved && elapsed < 330) {
       if (g.fingers === 2 || g.fingers === 3) historyStep(g.fingers === 2);
@@ -59,7 +60,7 @@ function moveMultiTouch(g, phase) {
       if (g.fingers === 3) {
         if (g.sweeps.every((s) => s.turns >= 2) && g.maxY < 40) clearInk();
         else if (g.dy > 55 && g.dy > Math.abs(g.dx) * 1.3)
-          showClipboard(...g.last);
+          showClipboard(actionAnchor(...g.last));
       }
     }
     return;
@@ -118,7 +119,7 @@ function clearInk() {
 // Keep clipboard objects editable. Shared raster tiles are immutable and
 // remain decoded while the clipboard holds a reference.
 let copiedLayer = null;
-function showClipboard(x, y) {
+function showClipboard(at) {
   const copy = (cut) => {
     const l = doc.layers[active];
     if (cut && !writable()) return;
@@ -148,17 +149,9 @@ function showClipboard(x, y) {
     change({ ...doc, layers }, active);
   };
   const target = selected ? "selection" : "layer contents";
-  pop(
-    {
-      getBoundingClientRect: () => ({
-        left: x,
-        bottom: y + stage.getBoundingClientRect().top,
-      }),
-    },
-    [
-      ["copy", "Copy " + target, () => copy(false)],
-      ["trash", "Cut " + target, () => copy(true)],
-      ["plus", "Paste as new layer", paste],
-    ],
-  );
+  pop(at, [
+    ["copy", "Copy " + target, () => copy(false)],
+    ["trash", "Cut " + target, () => copy(true)],
+    ["plus", "Paste as new layer", paste],
+  ]);
 }

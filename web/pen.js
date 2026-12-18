@@ -5,6 +5,7 @@ const penPrefs = {
   radial: true,
   hold: true,
   guard: true,
+  hoverPan: false,
   gestures: true,
   prediction: true,
   gpu: true,
@@ -166,6 +167,8 @@ window.penBatch = (events) => {
     if (e.phase === "down" && e.side && !e.erase) {
       e.erase = penPrefs.button === "erase";
       e.pick = penPrefs.button === "picker";
+      e.pan = penPrefs.button === "pan";
+      e.actions = penPrefs.button === "actions";
     }
     guarded(pointer)(e);
     if (e.phase === "cancel" || e.phase === "up") {
