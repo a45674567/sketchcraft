@@ -9,7 +9,7 @@ def url(file, mime):
 html=(web/'index.html').read_text()
 html=html.replace('href="style.css"', 'href="'+url('style.css','text/css')+'"')
 html=html.replace('"logo.svg"', '"'+url('logo.svg','image/svg+xml')+'"')
-for script in ['icons','sample','storage','regions','viewport','iro','studio','shapes','painting','pen','app']:
+for script in ['icons','sample','storage','regions','viewport','iro','studio','shapes','painting','vectors','spatial','gestures','pen','app']:
     html=html.replace('src="'+script+'.js"', 'src="'+url(script+'.js','text/javascript')+'"')
 payload='window.bundledEngine="'+url('engine.wasm','application/wasm')+'";window.bundledLicenses="'+url('licenses.txt','text/plain')+'";'
 html=html.replace('</head>', '<script>'+payload+'</script></head>')

@@ -139,10 +139,30 @@
         title="Shortcuts and help"
       ></button>
       <div class="card" id="selection" hidden>
+        <button
+          id="nodes"
+          title="Edit vector points"
+          data-i="curve"
+          hidden
+        ></button>
         <button id="copy" title="Duplicate" data-i="copy"></button
         ><button id="smaller" title="Shrink" data-i="minus"></button
         ><button id="larger" title="Enlarge" data-i="plus"></button
         ><button id="remove" title="Delete" data-i="trash"></button>
+      </div>
+      <div id="curveBar" class="card" hidden>
+        <span id="nodeCount"></span><i></i>
+        <button
+          id="nodeSmooth"
+          title="Link or unlink handles"
+          data-i="smooth"
+        ></button>
+        <button id="nodeSplit" title="Insert midpoint" data-i="plus"></button>
+        <button id="nodeDelete" title="Delete point" data-i="minus"></button>
+        <button id="nodeClose" title="Close path" data-i="loop"></button>
+        <button id="nodeDone" title="Finish curve (Enter)" class="primary">
+          Done
+        </button>
       </div>
       <div id="popup" class="card" hidden></div>
       <div id="toast" role="status">Opening studio…</div>
@@ -346,6 +366,9 @@
           <label
             >Hold pen tip for quick tools<input name="hold" type="checkbox"
           /></label>
+          <label
+            >Extra touch gestures<input type="checkbox" name="gestures"
+          /></label>
           <label id="estimate"
             >Predict motion when supported<input
               name="prediction"
@@ -367,6 +390,9 @@
     <script src="studio.js"></script>
     <script src="shapes.js"></script>
     <script src="painting.js"></script>
+    <script src="spatial.js"></script>
+    <script src="vectors.js"></script>
+    <script src="gestures.js"></script>
     <script src="pen.js"></script>
     <script src="app.js"></script>
   </body>

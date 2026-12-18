@@ -174,7 +174,11 @@ const fs = require("node:fs");
         "doc.layers[0].items[0].kind==='line'&&doc.layers[0].items[0].points.every(p=>p[0]%40===0&&p[1]%40===0)",
       ),
     );
-    assert.ok(await run("shapeTargets().length===3"));
+    assert.ok(
+      await run(
+        "shapeTargets(doc.layers[0].items[0].points[0],8).length===3 && shapeTargets([-9999,-9999],8).length===0",
+      ),
+    );
     await click("#undo");
     await click("#grid");
     await page.uncheck("#snapSettings [name=grid]");

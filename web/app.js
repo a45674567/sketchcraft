@@ -61,6 +61,7 @@ const names = {
   soft: "Airbrush",
   erase: "Eraser",
   line: "Line",
+  curve: "Bézier pen",
   rect: "Rectangle",
   ellipse: "Ellipse",
   select: "Select",
@@ -79,6 +80,7 @@ const tools = [
   "fill",
   "erase",
   "-",
+  "curve",
   "line",
   "rect",
   "ellipse",
@@ -95,6 +97,7 @@ const shortcuts = {
   p: "pencil",
   e: "erase",
   l: "line",
+  n: "curve",
   r: "rect",
   o: "ellipse",
   h: "hand",
@@ -214,25 +217,15 @@ function change(next, which = active, pick = null) {
   if (gesture) return;
   if (next.layers.length > 128) return toast("Layer limit reached");
   // Reject edits that could not be re-opened by the v1 reader.
-  const payload = JSON.stringify(next);
-  if (payload.length > 32000000 || enc.encode(payload).byteLength > 32000000)
-    return toast("32 MB project limit reached. Edit skipped.");
-  let pixels = 0;
-  for (let l of next.layers)
-    for (let o of l.items)
-      if (o.tiles)
-        for (let t of o.tiles) {
-          const img = bitmap.get(t);
-          pixels += img.width * img.height;
-        }
-  if (pixels > 48000000)
-    return toast("Pixel storage limit reached. Edit skipped.");
-  undo.push([doc, active]);
+  const payload = serializeChange(next);
+  if (payload === null) return;
+  undo.push([doc, active, selected]);
   if (undo.length > 64) undo.shift();
   redo = [];
   apply(next, which, pick, payload);
 }
 function apply(next, which, pick = null, payload) {
+  firstNode = null;
   doc = next;
   active = which;
   selected = pick;
@@ -244,11 +237,18 @@ function apply(next, which, pick = null, payload) {
 function historyStep(back) {
   const oldDoc = doc;
   if (gesture) return;
+  if (back && firstNode) {
+    firstNode = null;
+    syncNodes();
+    invalidate();
+    return;
+  }
   let from = back ? undo : redo,
     to = back ? redo : undo;
   if (!from.length) return;
-  to.push([doc, active]);
-  apply(...from.pop());
+  to.push([doc, active, selected]);
+  const [next, layer, mark] = from.pop();
+  apply(next, layer, tool === "curve" && mark?.kind === "curve" ? mark : null);
   if (oldDoc.width !== doc.width || oldDoc.height !== doc.height) resetView();
 }
 function layerChange(props, i = active, pick = null) {
@@ -397,7 +397,7 @@ function drawItem(c, o) {
       let img = bitmap.get(t);
       if (img) c.drawImage(img, t[0], t[1]);
     }
-  } else if (shapes.includes(o.kind)) {
+  } else if (vectorKinds.includes(o.kind)) {
     c.lineWidth = o.width;
     c.lineJoin = c.lineCap = "round";
     c.strokeStyle = o.color;
@@ -430,7 +430,11 @@ function scene(c, visible, preview = false) {
   c.resetTransform();
   for (let i = doc.layers.length - 1; i >= 0; i--) {
     const l = doc.layers[i];
-    if (l.off) continue;
+    if (
+      l.off ||
+      (visible && !visible.has(l) && !(preview && i === active && gesture))
+    )
+      continue;
     b.resetTransform();
     b.clearRect(0, 0, buffer.width, buffer.height);
     b.setTransform(matrix);
@@ -458,11 +462,6 @@ function invalidate() {
 function draw() {
   pending = false;
   if (!doc) return;
-  if (dirtyIndex) {
-    indexed = doc.layers.flatMap((l) => l.items);
-    engine({ op: "index", boxes: indexed.map(box) });
-    dirtyIndex = false;
-  }
   let corners = [
       [0, 0],
       [0, H],
@@ -477,9 +476,7 @@ function draw() {
     Math.max(...xs),
     Math.max(...ys),
   ];
-  let visible = new Set(
-    engine({ op: "query", rect: bounds }).map((i) => indexed[i]),
-  );
+  const visible = spatialQuery(bounds, true);
   let c = ctx;
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (gesture?.mode !== "smudge" && renderNative(visible)) {
@@ -548,7 +545,8 @@ function draw() {
     c.stroke(outline);
     c.restore();
   }
-  if (selected) {
+  drawNodes(c);
+  if (selected && tool !== "curve") {
     let [x, y, u, v] = box(gesture?.next || selected);
     c.lineWidth = 1.5 / zoom;
     c.strokeStyle = "#1176e8";
@@ -576,11 +574,14 @@ function occupied(t, x, y) {
   return pixelProbe.getImageData(0, 0, 1, 1).data[3] > 0;
 }
 function hit(x, y) {
+  const radius = 5 / zoom,
+    candidates = spatialQuery([x - radius, y - radius, x + radius, y + radius]);
   for (let i = 0; i < doc.layers.length; i++) {
     const l = doc.layers[i];
-    if (l.off || l.locked || hiddenAt(l, x, y)) continue;
-    for (let j = l.items.length - 1; j >= 0; j--) {
-      const o = l.items[j],
+    const items = candidates.get(l);
+    if (!items || l.locked || hiddenAt(l, x, y, items)) continue;
+    for (let j = items.length - 1; j >= 0; j--) {
+      const o = items[j],
         [a, b, u, v] = box(o);
       if (
         x < a - 4 / zoom ||
@@ -595,10 +596,11 @@ function hit(x, y) {
         q = (y - dy) / s;
       ctx.save();
       ctx.resetTransform();
+      ctx.lineCap = ctx.lineJoin = "round";
       ctx.lineWidth = (o.width || 0) + 7 / zoom / s;
       let ok = o.tiles
         ? o.tiles.some((t) => occupied(t, p, q))
-        : shapes.includes(o.kind)
+        : vectorKinds.includes(o.kind)
           ? ctx.isPointInStroke(objectPath(o), p, q)
           : ctx.isPointInPath(objectPath(o), p, q);
       ctx.restore();
@@ -609,6 +611,7 @@ function hit(x, y) {
   return [active, null];
 }
 function generate(o) {
+  if (o.kind === "curve") return curveObject(o, o.nodes, o.closed);
   const { kind, width, points, smoothing, seed, color } = o;
   let p = points[0],
     q = points.at(-1);
@@ -633,7 +636,7 @@ function previewStroke(c, g) {
   let o = previewMark(g);
   if (
     isMask(o.kind) ||
-    shapes.includes(o.kind) ||
+    vectorKinds.includes(o.kind) ||
     (["pencil", "ink", "marker"].includes(o.kind) && o.points.length <= 512)
   )
     drawItem(c, generate(o));
@@ -673,6 +676,8 @@ async function finish(g) {
 }
 function setTool(t) {
   if (gesture) return;
+  firstNode = null;
+  nodeIndex = 0;
   tool = t;
   selected = null;
   if (!["hand", "select", "picker", "lasso", "fill"].includes(t)) lastBrush = t;
@@ -706,7 +711,9 @@ function syncBrush() {
   $("mask").classList.toggle("on", isMask(tool));
   $("size").disabled =
     ["fill", "lasso"].includes(tool) ||
-    (!!selected && (!selected.points || !!selected.tiles));
+    (!!selected &&
+      selected.kind !== "curve" &&
+      (!selected.points || !!selected.tiles));
   $("size").value = size;
   $("alpha").value = Math.round(alpha * 100);
   $("sizeLabel").textContent = size + " px";
@@ -743,7 +750,7 @@ function refresh() {
   $("title").textContent = doc.name;
   $("undo").disabled = !undo.length;
   $("redo").disabled = !redo.length;
-  $("selection").hidden = !selected;
+  syncNodes();
   for (let e of $("tools").querySelectorAll("button"))
     e.classList.toggle(
       "on",
@@ -755,17 +762,15 @@ function refresh() {
   doc.layers.forEach((l, i) => {
     let row = document.createElement("div");
     row.className = "layer" + (i === active ? " active" : "");
-    if (l.items.some((o) => isMask(o.kind))) row.classList.add("masked");
+    const { thumb, masked } = layerThumbnail(l);
+    if (masked) row.classList.add("masked");
     row.classList.toggle("disabledMask", !!l.maskOff);
     const eye = button(
       l.off ? "Show layer" : "Hide layer",
       l.off ? "hidden" : "eye",
       () => layerChange({ off: !l.off }, i),
     );
-    const thumb = canvas(84, 66),
-      c = thumb.getContext("2d");
-    c.scale(84 / doc.width, 66 / doc.height);
-    drawLayer(c, l);
+
     let text = document.createElement("span");
     text.textContent = l.name;
     let more = button("Layer options", l.locked ? "lock" : "more", () =>
@@ -775,6 +780,7 @@ function refresh() {
     row.onclick = (e) => {
       if (!e.target.closest("button") && !gesture) {
         active = i;
+        firstNode = null;
         selected = null;
         refresh();
         invalidate();
@@ -904,6 +910,8 @@ function pointer(e) {
       return;
     if (gesture?.type === "pen" && type === "touch") return;
     if (type === "pen" && gesture?.type === "touch") {
+      stopSample();
+      clearTimeout(gesture.hold);
       contacts.clear();
       gesture = null;
     }
@@ -912,30 +920,16 @@ function pointer(e) {
       type === "touch" &&
       [...contacts.values()].filter((p) => p.type === "touch").length >= 2
     ) {
-      let p = pair();
-      if (gesture?.mode === "pinch") {
-        gesture.fingers = contacts.size;
-        return;
-      }
-      gesture = {
-        mode: "pinch",
-        type,
-        p,
-        point: world(p.x, p.y),
-        z: zoom,
-        a: angle,
-        start: performance.now(),
-        fingers: 2,
-      };
-      invalidate();
-      return;
+      return startMultiTouch();
     }
     if (gesture) return;
     let down = world(x, y),
       mode = e.erase ? "erase" : e.pick ? "picker" : tool,
       base = { id, x, y, type, down };
-    if (space || mode === "hand" || (penOnly && type === "touch") || e.middle)
+    if (space || mode === "hand" || (penOnly && type === "touch") || e.middle) {
       gesture = { ...base, mode: "pan", cx, cy };
+      holdToSample(gesture);
+    } else if (mode === "curve") beginNode(base);
     else if (mode === "select") {
       [active, selected] = hit(...down);
       if (selected) {
@@ -997,25 +991,13 @@ function pointer(e) {
     contacts.set(id, e);
     if (phase === "up") contacts.delete(id);
     if (!g) return;
-    if (g.mode === "pinch") {
-      if (phase === "up") {
-        if (contacts.size === 0) {
-          gesture = null;
-          if (!g.moved && performance.now() - g.start < 330)
-            historyStep(g.fingers === 2);
-        }
-      } else if (
-        [...contacts.values()].filter((p) => p.type === "touch").length >= 2
-      ) {
-        const p = pair();
-        if (Math.abs(p.d - g.p.d) + Math.hypot(p.x - g.p.x, p.y - g.p.y) > 5)
-          g.moved = true;
-        if (g.moved)
-          anchor(p.x, p.y, g.point, (g.z * p.d) / g.p.d, g.a + p.a - g.p.a);
-      }
+    if (g.mode === "pinch") return moveMultiTouch(g, phase);
+    if (id !== g.id) return;
+    if (g.mode === "node") {
+      previewNode(g, world(x, y));
+      if (phase === "up") endNode(g);
       return;
     }
-    if (id !== g.id) return;
     if (g.mode === "picker") {
       if (phase === "up") {
         gesture = null;
@@ -1027,6 +1009,8 @@ function pointer(e) {
       return;
     }
     if (g.mode === "pan") {
+      if (phase === "up" || Math.hypot(x - g.x, y - g.y) > 7)
+        clearTimeout(g.hold);
       cx = g.cx + x - g.x;
       cy = g.cy + y - g.y;
     }
@@ -1104,7 +1088,7 @@ for (let phase of ["down", "move", "up", "cancel"])
         cur.style.display =
           !contacts.size &&
           e.pointerType !== "touch" &&
-          !["select", "hand", "picker"].includes(tool)
+          !["select", "hand", "picker", "curve"].includes(tool)
             ? "block"
             : "none";
         cur.style.left = e.clientX + "px";
@@ -1219,7 +1203,7 @@ function svg() {
             '<path d="' +
             o.d +
             '" ' +
-            (shapes.includes(o.kind)
+            (vectorKinds.includes(o.kind)
               ? 'fill="none" stroke="' +
                 o.color +
                 '" stroke-linecap="round" stroke-linejoin="round" stroke-width="' +
@@ -1359,10 +1343,12 @@ function help() {
     "SketchCraft",
     [
       "Draw on or beyond the paper. Use the hand or hold Space to pan. Pinch to zoom and rotate. Tap with two or three fingers for undo or redo.",
+      "Hold two or three fingers to repeat undo or redo. Swipe three down to cut, copy or paste. Scrub three back and forth to clear the active layer. Tap four to hide panels. Pinch in quickly to fit. In pen-only mode, hold one finger for color.",
+      "N starts a Bézier curve. Tap for corners, drag for smooth points. Drag squares to move points and circles to bend segments. Select a line, rectangle, ellipse or curve and choose Edit vector points to reshape it.",
       "A lifts pixels with the lasso. F fills a connected area on the active layer. V selects objects. Drag to move, use + / − to scale, or choose a new color or width. B ink · P pencil · E erase · I eyedropper · 0 fit · Tab hide panels · Q quick tools · C color wheel. Hold the pen tip still to open quick tools, or hold at the end of a stroke to recognize a shape.",
       "Open Brush studio with the brush icon to make presets or edit a selected paint stroke. S smudges the active layer. Use the mask icon by Layers to hide or restore paint. The sun or moon icon changes the interface theme.",
       "The latest drawing saves locally. Export a .sketchcraft copy before switching projects. PNG and SVG use the paper bounds.",
-      "Engine 0.4 · iro.js, PhotoCraft, Craft Geometry, Vello, wgpu and Rust dependencies.",
+      "Engine 0.5 · iro.js, PhotoCraft, Craft Geometry, Vello, wgpu and Rust dependencies.",
     ],
     () => {
       if (window.bundledLicenses) {
@@ -1401,6 +1387,7 @@ function setup() {
   loadSnaps();
   setupStudio();
   setupPainting();
+  setupVectors();
   for (let t of tools) {
     if (t === "-") {
       let hr = document.createElement("div");
@@ -1472,7 +1459,7 @@ function setup() {
     if (selected) updateItem(selected, { ...selected, alpha });
   };
   $("size").onchange = guarded(() => {
-    if (selected?.points && !selected.tiles)
+    if ((selected?.points || selected?.kind === "curve") && !selected.tiles)
       updateItem(selected, generate({ ...selected, width: size }));
   });
 
@@ -1539,7 +1526,16 @@ function setup() {
       closeTools();
       showColors();
     }
+    if (k === "enter" && tool === "curve") {
+      finishCurve();
+      return;
+    }
+    if ((k === "backspace" || k === "delete") && tool === "curve") {
+      editNode("delete");
+      return;
+    }
     if (k === "escape") {
+      firstNode = null;
       closeTools();
       stopSample();
       popup.hidden = true;

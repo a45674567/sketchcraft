@@ -127,12 +127,19 @@ function recognizeShape(points, scale) {
 function wrapAngle(a) {
   return Math.atan2(Math.sin(a), Math.cos(a));
 }
-function shapeTargets() {
+function shapeTargets([x0, y0], r, ignore) {
   const targets = [];
   if (!snap.objects) return targets;
+  const nearby = spatialQuery([x0 - r, y0 - r, x0 + r, y0 + r]);
   for (const l of doc.layers) {
-    if (l.off) continue;
-    for (const o of l.items) {
+    for (const o of nearby.get(l) || []) {
+      if (o === ignore) continue;
+      if (o.kind === "curve") {
+        const [s, , , , tx, ty] = objectTransform(o);
+        for (const { p } of o.nodes)
+          targets.push([s * p[0] + tx, s * p[1] + ty]);
+        continue;
+      }
       if (!shapes.includes(o.kind) || !o.points?.length) continue;
       const [s, , , , tx, ty] = objectTransform(o);
       const coord = (p) => s * (o.grid ? Math.round(p / o.grid) * o.grid : p);
@@ -153,29 +160,29 @@ function shapeTargets() {
   }
   return targets;
 }
+function magnet(p, targets, ignore) {
+  const radius = snap.radius / zoom;
+  let best = null,
+    d = radius;
+  for (const q of targets ?? shapeTargets(p, radius, ignore)) {
+    if (Math.abs(q[0] - p[0]) > d) continue;
+    const n = lengthBetween(p, q);
+    if (n <= d) {
+      best = q;
+      d = n;
+    }
+  }
+  return (
+    best?.slice() ||
+    (snap.grid
+      ? p.slice(0, 2).map((v) => Math.round(v / snap.step) * snap.step)
+      : p.slice(0, 2))
+  );
+}
 function fitShape(g, kind, a, b) {
   const radius = snap.radius / zoom;
-  g.targets ??= shapeTargets();
-  function magnet(p) {
-    let best = null,
-      d = radius;
-    for (const q of g.targets) {
-      if (Math.abs(q[0] - p[0]) > d) continue;
-      const n = lengthBetween(p, q);
-      if (n <= d) {
-        best = q;
-        d = n;
-      }
-    }
-    return (
-      best?.slice() ||
-      (snap.grid
-        ? p.slice(0, 2).map((v) => Math.round(v / snap.step) * snap.step)
-        : p.slice(0, 2))
-    );
-  }
-  const from = magnet(a),
-    to = magnet(b);
+  const from = (g.snappedStart ??= magnet(a, g.targets)),
+    to = magnet(b, g.targets);
   const dx = to[0] - from[0],
     dy = to[1] - from[1];
   if (kind === "line" && snap.angle) {

@@ -355,19 +355,20 @@ function maskMenu(i, at) {
 let maskBuffer;
 function drawLayer(c, l, visible = null, preview = false) {
   const masks = [];
-  for (const o of l.items) {
-    if (visible && !visible.has(o) && o !== selected) continue;
+  for (const o of visible ? visible.get(l) || [] : l.items) {
     if (isMask(o.kind)) {
       if (!l.maskOff) masks.push(o);
       continue;
     }
     drawItem(
       c,
-      preview && gesture?.mode === "move" && o === selected
+      preview && ["move", "node"].includes(gesture?.mode) && o === selected
         ? gesture.next || o
         : o,
     );
   }
+  if (preview && gesture?.mode === "node" && gesture.next && !selected)
+    drawItem(c, gesture.next);
   if (preview && gesture?.mode === "smudge" && gesture.patch) {
     const p = gesture.patch;
     c.drawImage(p.ink.canvas, p.x, p.y);
@@ -391,12 +392,12 @@ function drawLayer(c, l, visible = null, preview = false) {
   c.drawImage(maskBuffer, 0, 0);
   c.restore();
 }
-function hiddenAt(layer, x, y) {
+function hiddenAt(layer, x, y, items) {
   if (layer.maskOff) return false;
   let hidden = 0;
   ctx.save();
   ctx.resetTransform();
-  for (const o of layer.items) {
+  for (const o of items) {
     if (!isMask(o.kind) || !ctx.isPointInPath(objectPath(o), x, y)) continue;
     hidden = hidden * (1 - o.alpha) + (o.kind === "maskHide" ? o.alpha : 0);
   }

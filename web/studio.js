@@ -102,7 +102,9 @@ function inspectColor(x, y) {
   transform(c);
   c.fillStyle = doc.paper;
   c.fillRect(0, 0, doc.width, doc.height);
-  scene(c);
+  const [u, v] = world(x, y),
+    r = 9 / zoom;
+  scene(c, spatialQuery([u - r, v - r, u + r, v + r]));
   const rgba = c.getImageData(5, 5, 1, 1).data;
   const value = rgba[3]
     ? "#" +

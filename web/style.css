@@ -1346,3 +1346,62 @@ dialog {
     display: none;
   }
 }
+#curveBar {
+  position: absolute;
+  top: 16px;
+  left: calc((100% - var(--panel) + 62px) / 2);
+  transform: translateX(-50%);
+  padding: 5px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  border-radius: 15px;
+  max-width: calc(100% - 12px);
+  overflow-x: auto;
+}
+.hide #curveBar,
+.zen #curveBar {
+  left: 50%;
+}
+.lefty:not(.hide, .zen) #curveBar {
+  left: calc((100% + var(--panel) - 62px) / 2);
+}
+#curveBar button {
+  height: 40px;
+  min-width: 40px;
+}
+#curveBar .primary {
+  font-size: 13px;
+  min-width: 63px;
+  margin-left: 5px;
+}
+#curveBar span {
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  margin: 0 10px;
+}
+#nodes {
+  color: var(--teal);
+}
+@media (max-width: 850px) {
+  #curveBar {
+    left: 50%;
+  }
+}
+@media (max-width: 540px) {
+  #curveBar span,
+  #curveBar i {
+    display: none;
+  }
+}
+@media (max-height: 895px) and (min-height: 821px) {
+  nav button {
+    height: 39px;
+  }
+}
+@media (max-height: 780px) and (min-height: 651px) {
+  nav button {
+    height: 34px;
+  }
+}

@@ -5,6 +5,7 @@ const penPrefs = {
   radial: true,
   hold: true,
   guard: true,
+  gestures: true,
   prediction: true,
   gpu: true,
   penOnly: !!native,
@@ -94,7 +95,7 @@ function penHover(e, over) {
   if (
     !penPrefs.hover ||
     gesture ||
-    ["hand", "select", "picker", "fill", "lasso"].includes(tool)
+    ["hand", "select", "picker", "fill", "lasso", "curve"].includes(tool)
   )
     return;
   const erase = e.erase || (e.side && penPrefs.button === "erase");

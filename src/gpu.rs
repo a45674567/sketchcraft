@@ -377,7 +377,7 @@ impl Renderer {
             color: color(&o.color, o.alpha)?,
             alpha: o.alpha,
             transform: Affine::new(o.transform),
-            stroke: matches!(o.kind.as_str(), "rect" | "ellipse" | "line")
+            stroke: matches!(o.kind.as_str(), "rect" | "ellipse" | "line" | "curve")
                 .then(|| stroke(o.width.unwrap_or(1.))),
             clip: o.kind == "path",
             erase: matches!(o.kind.as_str(), "erase" | "maskRestore"),

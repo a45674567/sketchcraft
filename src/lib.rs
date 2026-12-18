@@ -75,6 +75,9 @@ enum Command {
     Index {
         boxes: Vec<[f64; 4]>,
     },
+    Patch {
+        updates: Vec<(usize, [f64; 4])>,
+    },
     Query {
         rect: [f64; 4],
     },
@@ -93,7 +96,7 @@ enum Command {
         tip: Option<Tip>,
     },
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Entry(usize, AABB<[f64; 2]>);
 impl RTreeObject for Entry {
     type Envelope = AABB<[f64; 2]>;
@@ -104,6 +107,7 @@ impl RTreeObject for Entry {
 #[derive(Default)]
 pub struct Kernel {
     index: RTree<Entry>,
+    envelopes: Vec<AABB<[f64; 2]>>,
 }
 
 fn bounds([x, y, u, v]: [f64; 4]) -> Result<AABB<[f64; 2]>> {
@@ -125,7 +129,40 @@ impl Kernel {
                     .enumerate()
                     .map(|(i, b)| Ok(Entry(i, bounds(b)?)))
                     .collect::<Result<Vec<_>>>()?;
+                self.envelopes = entries.iter().map(|e| e.1).collect();
                 self.index = RTree::bulk_load(entries);
+                Ok(json!(true))
+            }
+            Command::Patch { updates } => {
+                // Validate the complete batch before changing the index. Existing slots
+                // are replaced, and new slots must be dense and consecutive.
+                let mut len = self.envelopes.len();
+                let entries = updates
+                    .into_iter()
+                    .map(|(i, b)| {
+                        if i > len || i >= 100000 {
+                            return Err("Invalid index slot".into());
+                        }
+                        if i == len {
+                            len += 1
+                        }
+                        Ok(Entry(i, bounds(b)?))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                for entry in entries {
+                    let i = entry.0;
+                    if i == self.envelopes.len() {
+                        self.envelopes.push(entry.1)
+                    } else {
+                        let old = self.envelopes[i];
+                        if old == entry.1 {
+                            continue;
+                        }
+                        self.index.remove(&Entry(i, old));
+                        self.envelopes[i] = entry.1;
+                    }
+                    self.index.insert(entry);
+                }
                 Ok(json!(true))
             }
             Command::Query { rect } => Ok(json!(self

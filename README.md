@@ -17,6 +17,24 @@ The editor opens with an original layered sample. Choose **Alpine Lake → New d
 
 **Only the latest working drawing autosaves.** Export a SketchCraft copy before starting another project, changing browsers or uninstalling. Browser storage availability varies for local files. Undo history stays in memory. There is no account, telemetry or network service.
 
+## Curves and touch gestures in 0.5
+
+Choose the **Bézier pen** above Line or press N. Tap for corners and drag for smooth points. The second point commits the first segment. Drag a square to move an anchor or a circle to bend the curve. The top bar links or separates handles, inserts a midpoint, removes a point, and opens or closes a path. Choose **Done** or press Enter to finish.
+
+Use **Select → Edit vector points** to revisit a curve or convert a line, rectangle or ellipse. Conversion is undoable. Ellipses use four cubic segments. Use **SketchCraft 0.5 or later** to reopen projects containing curves. For an editable backup, export a .sketchcraft file.
+
+| On the drawing | Action |
+| --- | --- |
+| Hold one finger with finger drawing disabled | Drag the eyedropper and lift to sample |
+| Pinch, turn or slide two fingers | Zoom, rotate or pan |
+| Pinch in quickly and release | Fit the paper upright |
+| Tap two or three fingers | Undo or redo. Hold to repeat |
+| Swipe down with three fingers | Cut or copy a selection or layer contents. Paste as a new layer |
+| Scrub three fingers horizontally back, forth and back | Clear the active layer and keep its mask. Two-finger tap undoes it |
+| Tap four fingers | Hide or restore both side panels |
+
+The clipboard stays inside SketchCraft until the app closes or you copy again. Turn off **Extra touch gestures** in Pen settings to keep navigation and single undo/redo taps. Lift the S Pen away from the screen before using gestures with palm rejection on.
+
 ## Painting and appearance in 0.4
 
 - Tap the sun or moon in the toolbar to choose **Light**, **Dark** or **Use device theme**. This choice stays on the device. The paper, artwork and exports keep their original colors.
@@ -73,6 +91,8 @@ The debug-signed APK is `build/SketchCraft.apk`. A local test keystore is genera
 ### Verification
 
 With Playwright installed and Chromium available, run `node tests/editor.cjs` against the server. Use `CHROMIUM` to override the executable. `SINGLE_FILE=1 node tests/editor.cjs` exercises the bundled HTML through an intercepted localhost response with other requests blocked. The tests write screenshots and exports to the ignored build directory.
+
+Run `node tests/vectors.cjs` for curve, project and multi-touch checks. Run `node tests/benchmark.cjs` to time the offline Chromium editor on 20,000 objects in ten layers. Pass another standalone HTML file as its first argument to compare builds. The benchmark excludes storage writes, GPU presentation and device input latency.
 
 Run the Android bridge state tests with Node. On a Vulkan host, run the pixel tests separately. After the editor test, you can also replay its Alpine Lake frame at 2560 × 1600 into `build/gpu.png`.
 

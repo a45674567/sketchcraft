@@ -122,8 +122,14 @@ function viewportPacket(visible) {
       blend: l.blend || "normal",
     });
     if (l.off) continue;
-    for (const o of l.items) {
-      if (!visible.has(o) && o !== selected) continue;
+    const marks = visible.get
+      ? visible.get(l) || []
+      : l.items.filter((o) => visible.has(o) || o === selected);
+    const editing =
+      gesture?.mode === "node" && gesture.next && l === doc.layers[active];
+    const objects = editing && !selected ? [...marks, gesture.next] : marks;
+    for (const original of objects) {
+      const o = editing && original === selected ? gesture.next : original;
       if (l.maskOff && isMask(o.kind)) continue;
       if (!gpu.ids.has(o)) gpu.ids.set(o, gpu.next++);
       const id = gpu.ids.get(o);
@@ -143,7 +149,7 @@ function viewportPacket(visible) {
           },
         ]);
       }
-      if (o === selected && gesture?.next) {
+      if (o === selected && gesture?.mode === "move" && gesture.next) {
         packet.moving = [
           id,
           gesture.next.x - (o.x || 0),

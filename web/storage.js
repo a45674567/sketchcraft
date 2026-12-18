@@ -193,6 +193,7 @@ function validate(d) {
             "maskHide",
             "maskRestore",
             "line",
+            "curve",
             "ellipse",
             "rect",
             "path",
@@ -216,6 +217,7 @@ function validate(d) {
           typeof o.d === "string" &&
             /^[ MmLlAaCcQqSsTtHhVvZzEe0-9+.,-]+$/.test(o.d),
         );
+      if (o.kind === "curve") check(validCurve(o));
       if (isMask(o.kind))
         check(
           !o.tiles &&

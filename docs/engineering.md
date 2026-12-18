@@ -1,4 +1,4 @@
-# Engineering notes · 0.4
+# Engineering notes · 0.5
 
 ## Working implementation
 
@@ -12,11 +12,19 @@ On an unchanged native viewport, pen batches can submit directly without waiting
 
 Shape recognition tests straightness against the chord, then compares approximately closed strokes with normalized box and ellipse boundaries using 64 evenly spaced samples and a winding check. The recognized mark uses the existing two-point shape format. No project migration is required.
 
-The Rust command enum accepts shape, stroke, index and query operations. Shapes use Craft Geometry and Kurbo. Ink, pencil and marker use pressure-scaled outlines. Pencil adds tilt and repeatable grain. Raster stamps are rendered by PhotoCraft on an aligned, locally rebased surface and stored as sparse 256 × 256 PNG tiles per mark. Eraser masks use destination-out composition. R-tree queries cull offscreen objects. The UI owns document ordering and history. A live stroke only enters history when finished. History is limited to 64 steps.
+The Rust command enum accepts shape, stroke, index, patch and query operations. Shapes use Craft Geometry and Kurbo. Ink, pencil and marker use pressure-scaled outlines. Pencil adds tilt and repeatable grain. Raster stamps are rendered by PhotoCraft on an aligned, locally rebased surface and stored as sparse 256 × 256 PNG tiles per mark. Eraser masks use destination-out composition. R-tree queries cull offscreen objects. The UI owns document ordering and history. A live stroke only enters history when finished. History is limited to 64 steps.
 
 Version 1 projects are ZIP archives with stored manifest.json and document.json entries, CRC checks, bounded dimensions, and embedded PNG data. Stroke points contain x, y, pressure, tilt X, tilt Y and milliseconds. Documents retain both source samples and derived outlines or raster tiles. No external paths are loaded. Unknown versions are refused. SVG export rasterizes layers containing pencil grain or erasures. The sample's decorative paper texture is specific to the canvas and PNG. The current maximum archive payload is 32 MB, with at most 128 layers and 100,000 objects. Reference images are scaled to fit on import.
 
 The Android app replaces a chunked SQLite snapshot in one transaction with WAL and full synchronous mode. Desktop browser recovery uses one IndexedDB transaction. These are full snapshots. Large artworks can stall the UI. Save a separate project before switching drawings.
+
+## Vector editing and large drawings
+
+A curve stores 2–4096 local anchors with absolute incoming and outgoing control points, linked-handle flags and a closed flag. The editor derives cubic SVG commands and bounds from the extrema, then verifies both on import. Splits use de Casteljau subdivision. Adjusting the translation when the bounds change keeps untouched points stationary on scaled curves. Canvas and Vulkan render the same path and the WebView draws screen-sized editing handles.
+
+The Rust `patch` command accepts `updates` containing pairs of slot number and bounding box. It validates a batch before replacing or appending dense slots. The editor rebuilds for deletions, layer count changes or more than 256 edits. Viewport queries restore paint order by layer. Hit tests, snapping, the loupe and pixel capture query nearby objects. Unchanged layer thumbnails and serialized layers are reused. Appending one mark can extend an unmasked thumbnail and the layer JSON incrementally.
+
+In one 1280 × 800 Chromium run of `tests/benchmark.cjs`, median append and redraw time fell from 98.0 ms in 0.4 to 16.4 ms in 0.5. The 95th percentile fell from 125.4 ms to 17.9 ms. This measures synchronous work on a sparse 20,000-line drawing with the storage writer stubbed. Android SQLite writes, actual frame presentation and stylus latency require separate measurements.
 
 ## Painting and display
 
@@ -51,5 +59,5 @@ The offscreen pixel test and synthetic input tests run on a development machine.
 ## Next engineering milestones
 
 - Measure the compatibility canvas and native renderer on device. Add an asynchronous operation journal, a memory-aware tile cache and tiled mipmaps before pursuing production document sizes.
-- Add Bézier handles, portable brush libraries, native smudge previews, color management and interoperable imports. Replace the v1 JSON payload with a versioned migration path if introducing compressed binary objects.
-- Port native input to iPadOS, then tackle technical drawing, animation, optional collaboration and plugins. These features have no implementation in 0.4.
+- Add portable brush libraries, native smudge previews, color management and interoperable imports. Replace the v1 JSON payload with a versioned migration path if introducing compressed binary objects.
+- Port native input to iPadOS, then tackle technical drawing, animation, optional collaboration and plugins. These features have no implementation in 0.5.

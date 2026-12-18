@@ -72,3 +72,26 @@ fn studio_tip_and_texture_are_reproducible() {
     cmd["tip"]["spacing"] = json!(0);
     assert!(k.run(&cmd.to_string()).is_err());
 }
+
+#[test]
+fn index_patch_replaces_and_appends_atomically() {
+    let mut k = Kernel::default();
+    k.run(r#"{"op":"index","boxes":[[0,0,10,10],[0,0,10,10]]}"#)
+        .unwrap();
+    let query = r#"{"op":"query","rect":[1,1,2,2]}"#;
+    k.run(r#"{"op":"patch","updates":[[0,[20,20,40,40]],[2,[30,30,50,50]]]}"#)
+        .unwrap();
+    assert_eq!(k.run(query).unwrap(), json!([1]));
+    assert!(k
+        .run(r#"{"op":"patch","updates":[[1,[5,5,7,7]],[7,[0,0,1,1]]]}"#)
+        .is_err());
+    assert_eq!(k.run(query).unwrap(), json!([1]));
+    assert_eq!(
+        k.run(r#"{"op":"query","rect":[35,35,36,36]}"#)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}

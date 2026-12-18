@@ -81,6 +81,13 @@ fn composite() {
     assert_eq!(output[pixels(60, 60)], [0, 0, 255, 255]);
     assert_eq!(output[pixels(90, 60)], [255, 0, 0, 255]);
     assert_eq!(output[pixels(220, 220)], [241, 242, 238, 255]);
+    let mut curves = frame.clone();
+    curves["layers"][0]["ids"] = json!([2, 3, 8]);
+    curves["add"] = json!([[8,{"kind":"curve","transform":[1,0,0,1,0,0],"alpha":1,"width":8,"color":"#00ff00","d":"M30 150C30 50 130 50 130 150"}]]);
+    renderer.render(&view, &curves.to_string()).unwrap();
+    let output = read(&renderer, &target);
+    assert_eq!(output[pixels(80, 75)], [0, 255, 0, 255]);
+    assert_eq!(output[pixels(80, 120)], [255, 0, 0, 255]);
     let mut masked = frame.clone();
     masked["dark"] = json!(true);
     masked["layers"][0]["mask"] = json!([4, 5]);
