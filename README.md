@@ -1,0 +1,54 @@
+# SketchCraft
+
+A local-first infinite sketchbook for ARM64 Android tablets and desktop browsers. The first working prototype shares a Rust drawing kernel between an Android JNI library and WebAssembly.
+
+![SketchCraft editing the layered Alpine Lake illustration](docs/studio.png)
+
+## Drawing
+
+The editor opens with an original layered sample. Choose **Alpine Lake → New drawing** to start fresh. Draw inside or beyond the paper. PNG and SVG exports are cropped to the paper. A SketchCraft project retains the surrounding workspace.
+
+- Use the S Pen or a mouse for ink, pencil, marker, round or soft paint and erasing. The brush menu switches presets. Tap the settings icon to change smoothing or finger drawing.
+- Pan with a finger on Android or hold Space on desktop. Pinch with two fingers to rotate and zoom. Tap with two or three fingers to undo or redo. Press 0 to fit the paper.
+- Select with V, drag to move, use the selection toolbar to scale, duplicate or delete. Change width and color on editable strokes. Pixel paint can be moved and scaled as a mark. Erasing affects the current layer.
+- Add a layer with +. The layer menu controls order, opacity, visibility, locking, duplication and deletion. Import a local reference image from the left toolbar.
+- B ink, P pencil, E eraser, R rectangle, O ellipse, L line, I eyedropper, Tab hide panels. Ctrl/Cmd + Z undoes, Shift + Ctrl/Cmd + Z redoes.
+
+**Only the latest working drawing autosaves.** Export a SketchCraft copy before starting another project, changing browsers or uninstalling. Browser storage availability varies for local files. Undo history stays in memory. There is no account, telemetry or network service.
+
+## Build from source
+
+Use a Linux x86-64 host, Git, Python 3.10+, a current stable Rust toolchain (tested with 1.100.1), a C linker, zip and unzip. The bootstrap script checks out exact upstream revisions and prepares ignored library-only workspaces. Source trees are verified against the pinned Git revisions before extraction.
+
+```sh
+rustup target add wasm32-unknown-unknown aarch64-linux-android
+python3 scripts/upstream.py
+cargo fetch --locked
+cargo test --locked
+scripts/web.sh
+```
+
+Open `build/SketchCraft.html` directly in a modern browser or serve the web folder with `python3 -m http.server 3180 --bind 127.0.0.1 --directory web`. The single HTML file includes the engine, resources and license notices.
+
+### ARM64 Android
+
+Install JDK 21, Android platform 35, build tools 35.0.0 and NDK r27c. Set JAVA_HOME and ANDROID_HOME. After the bootstrap and dependency fetch above, run
+
+```sh
+export ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+export BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+scripts/android.sh
+```
+
+The debug-signed APK is `build/SketchCraft.apk`. A local test keystore is generated on first build. Keep it for updates to the same installation. Do not use it for production. The native library uses 16 KiB segment alignment. The APK needs a modern Android System WebView and declares no network permission.
+
+### Verification
+
+With Playwright installed and Chromium available, run `node tests/editor.cjs` against the server. Use `CHROMIUM` to override the executable. `SINGLE_FILE=1 node tests/editor.cjs` exercises the bundled HTML through an intercepted localhost response with other requests blocked. The tests write screenshots and exports to the ignored build directory.
+
+See [engineering notes and device checklist](docs/engineering.md) for the current scope, sources and remaining validation.
+
+## Licensing
+
+The Rust engine is available under [MIT](LICENSE-MIT) or [Apache-2.0](Apache-2.0). The application, test and build sources are under [MPL-2.0](MPL-2.0). Upstream libraries retain their licenses. Build scripts collect dependency notices into the app. SketchCraft is independent of ArtCraft.

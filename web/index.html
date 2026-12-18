@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"
+    />
+    <title>SketchCraft</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="icon" href="logo.svg" />
+  </head>
+  <body>
+    <header>
+      <button id="menu" title="Document menu">
+        <img src="logo.svg" width="34" alt="" /><strong
+          >SketchCraft</strong
+        ></button
+      ><i></i>
+      <button id="doc" title="Document options">
+        <span id="title">Alpine Lake</span><b data-i="down"></b></button
+      ><span id="status"></span>
+      <div class="history">
+        <button id="undo" title="Undo (Ctrl Z)" data-i="undo"></button
+        ><button id="redo" title="Redo (Ctrl Shift Z)" data-i="redo"></button>
+      </div>
+      <div class="end">
+        <button id="grid" title="Grid and snapping" data-i="grid"></button
+        ><button id="focus" title="Hide panels (Tab)" data-i="expand"></button
+        ><button
+          id="inspector"
+          title="Brush and layers"
+          data-i="panels"
+        ></button
+        ><button id="export"><b data-i="share"></b>Export</button>
+      </div>
+    </header>
+    <main>
+      <canvas id="stage" aria-label="Infinite drawing canvas"></canvas>
+      <div id="cursor"></div>
+      <nav class="card" id="tools"></nav>
+      <aside>
+        <section class="card" id="brushes">
+          <div class="heading">
+            <strong id="brushTitle">Brush</strong
+            ><button id="tune" title="Brush settings" data-i="tune"></button>
+          </div>
+          <button id="preset">
+            <canvas id="swatch" width="144" height="56"></canvas
+            ><strong id="brushName">Ink pen</strong><b data-i="down"></b>
+          </button>
+          <label
+            >Size <output id="sizeLabel"></output
+            ><input id="size" type="range" min="1" max="128" value="8"
+          /></label>
+          <label
+            >Opacity <output id="alphaLabel"></output
+            ><input id="alpha" type="range" min="1" max="100" value="100"
+          /></label>
+          <div class="rule"></div>
+          <div class="heading">
+            <strong>Color</strong
+            ><button
+              id="dropper"
+              data-i="picker"
+              title="Eyedropper (I)"
+            ></button>
+          </div>
+          <div class="colorRow">
+            <input
+              type="color"
+              id="color"
+              value="#183C42"
+              title="Custom color"
+            /><input
+              id="hex"
+              value="#183C42"
+              maxlength="7"
+              aria-label="Hex color"
+            /><button
+              id="paletteButton"
+              data-i="plus"
+              title="Add color to palette"
+            ></button>
+          </div>
+          <div id="palette"></div>
+        </section>
+        <section class="card" id="stack">
+          <div class="heading">
+            <strong>Layers</strong
+            ><button data-i="plus" title="Add layer" id="add"></button>
+          </div>
+          <div id="layers"></div>
+        </section>
+      </aside>
+      <div class="card" id="view">
+        <button data-i="minus" id="out" title="Zoom out"></button
+        ><button id="zoom" title="Reset zoom">100%</button
+        ><button data-i="plus" id="in" title="Zoom in"></button><i></i
+        ><button id="fit" data-i="fit" title="Fit artboard (0)"></button>
+      </div>
+      <button
+        id="help"
+        class="card"
+        data-i="help"
+        title="Shortcuts and help"
+      ></button>
+      <div class="card" id="selection" hidden>
+        <button id="copy" title="Duplicate" data-i="copy"></button
+        ><button id="smaller" title="Shrink" data-i="minus"></button
+        ><button id="larger" title="Enlarge" data-i="plus"></button
+        ><button id="remove" title="Delete" data-i="trash"></button>
+      </div>
+      <div id="popup" class="card" hidden></div>
+      <div id="toast" role="status">Opening studio…</div>
+      <input id="file" type="file" hidden />
+      <dialog id="modal">
+        <form method="dialog">
+          <div class="heading">
+            <strong id="modalTitle"></strong
+            ><button value="cancel" data-i="close" formnovalidate></button>
+          </div>
+          <div id="fields"></div>
+          <button id="confirm" value="ok">Done</button>
+        </form>
+      </dialog>
+    </main>
+    <script src="icons.js"></script>
+    <script src="sample.js"></script>
+    <script src="storage.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

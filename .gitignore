@@ -1,0 +1,10 @@
+/target/
+/.upstream/
+/build/
+/web/engine.wasm
+*.keystore
+*.apk
+*.log
+*.idsig
+node_modules/
+/web/licenses.txt

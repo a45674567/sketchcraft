@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+cargo build --locked --target wasm32-unknown-unknown --release
+cp target/wasm32-unknown-unknown/release/sketchcraft.wasm web/engine.wasm
+python3 scripts/licenses.py
+python3 scripts/standalone.py
