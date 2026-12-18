@@ -1,6 +1,6 @@
 # SketchCraft
 
-A local-first infinite sketchbook for ARM64 Android tablets and desktop browsers. The first working prototype shares a Rust drawing kernel between an Android JNI library and WebAssembly.
+A local-first infinite sketchbook for ARM64 Android tablets and desktop browsers. Android draws the viewport with Vello and wgpu over Vulkan. The controls run in a bundled WebView. The compatibility canvas and browser version share the Rust drawing kernel through JNI and WebAssembly respectively.
 
 ![SketchCraft editing the layered Alpine Lake illustration](docs/studio.png)
 
@@ -16,6 +16,14 @@ The editor opens with an original layered sample. Choose **Alpine Lake → New d
 - B ink, P pencil, E eraser, R rectangle, O ellipse, L line, I eyedropper, Tab hide panels. Ctrl/Cmd + Z undoes, Shift + Ctrl/Cmd + Z redoes.
 
 **Only the latest working drawing autosaves.** Export a SketchCraft copy before starting another project, changing browsers or uninstalling. Browser storage availability varies for local files. Undo history stays in memory. There is no account, telemetry or network service.
+
+## Galaxy Tab S11 and S Pen
+
+Open **Brush settings → S Pen & renderer** to check the active renderer. **Vulkan · wgpu** means the native renderer has presented a frame. If initialization or drawing fails, the compatibility canvas takes over. Turn off native rendering here to compare the two paths.
+
+- Hover to see the brush footprint. Hold the side button before touching down to erase for one stroke. Assign the button to pick a color or ignore it in settings. Android or Samsung shortcuts can intercept button events.
+- Choose light, linear or firm pressure response. Tilt the pencil for broader shading. Finger navigation and the palm guard are on by default on Android.
+- Motion prediction is optional on supported Android 14+ devices. Only real pen samples are saved. Settings persist on this installation.
 
 ## Build from source
 
@@ -47,6 +55,14 @@ The debug-signed APK is `build/SketchCraft.apk`. A local test keystore is genera
 ### Verification
 
 With Playwright installed and Chromium available, run `node tests/editor.cjs` against the server. Use `CHROMIUM` to override the executable. `SINGLE_FILE=1 node tests/editor.cjs` exercises the bundled HTML through an intercepted localhost response with other requests blocked. The tests write screenshots and exports to the ignored build directory.
+
+Run the Android bridge state tests with Node. On a Vulkan host, run the pixel tests separately. After the editor test, you can also replay its Alpine Lake frame at 2560 × 1600 into `build/gpu.png`.
+
+```sh
+node tests/viewport.cjs
+cargo test --locked --test gpu -- --ignored --nocapture
+SKETCHCRAFT_FRAME=build/viewport.json cargo test --locked --test gpu -- --ignored --nocapture
+```
 
 See [engineering notes and device checklist](docs/engineering.md) for the current scope, sources and remaining validation.
 

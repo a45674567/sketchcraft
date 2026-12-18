@@ -1,6 +1,6 @@
 [package]
 name = "sketchcraft"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 [lib]
@@ -21,3 +21,9 @@ jni = {version="0.21", default-features=false}
 [profile.release]
 opt-level = 2
 strip = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "vulkan"] }
+vello_gpu = { version = "0.5", default-features = false, features = ["std", "wgpu", "full_image_support"] }
+pollster = "0.4"
+raw-window-handle = "0.6"

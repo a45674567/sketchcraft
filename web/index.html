@@ -124,11 +124,56 @@
           <button id="confirm" value="ok">Done</button>
         </form>
       </dialog>
+      <dialog id="penSettings">
+        <form method="dialog">
+          <div class="heading">
+            <strong>Pen settings</strong
+            ><button value="cancel" title="Close" data-i="close"></button>
+          </div>
+          <p id="backend"></p>
+          <label
+            >Pressure response<select name="pressure">
+              <option value="light">Light touch</option>
+              <option value="linear">Linear</option>
+              <option value="firm">Firm touch</option>
+            </select></label
+          >
+          <label
+            >Side button<select name="button">
+              <option value="erase">Hold to erase</option>
+              <option value="picker">Pick color</option>
+              <option value="none">Ignore</option>
+            </select></label
+          >
+          <label
+            >Show hover preview<input name="hover" type="checkbox"
+          /></label>
+          <label
+            >Ignore palms near pen<input name="guard" type="checkbox"
+          /></label>
+          <label
+            >Use fingers for navigation only<input
+              name="penOnly"
+              type="checkbox"
+          /></label>
+          <label id="estimate"
+            >Predict motion when supported<input
+              name="prediction"
+              type="checkbox"
+          /></label>
+          <label id="nativeSwitch"
+            >Native Vulkan rendering<input name="gpu" type="checkbox"
+          /></label>
+          <button value="apply">Apply</button>
+        </form>
+      </dialog>
     </main>
     <script src="icons.js"></script>
     <script src="sample.js"></script>
     <script src="storage.js"></script>
     <script src="regions.js"></script>
+    <script src="viewport.js"></script>
+    <script src="pen.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

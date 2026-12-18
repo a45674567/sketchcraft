@@ -11,7 +11,7 @@ dir="$(mktemp -d "$PWD/build/apk.XXXXXX")"
 mkdir -p "$dir"/{classes,assets,lib/arm64-v8a}
 cp web/*.{js,html,svg,css,txt} "$dir/assets/"
 cp target/aarch64-linux-android/release/libsketchcraft.so "$dir/lib/arm64-v8a/"
-javac --release 8 -classpath "$ANDROID_JAR" -d "$dir/classes" android/Studio.java
+javac --release 8 -classpath "$ANDROID_JAR" -d "$dir/classes" android/*.java
 d8 --lib "$ANDROID_JAR" --min-api 26 --output "$dir" "$dir"/classes/org/sketchcraft/*.class
 aapt package -M android/AndroidManifest.xml -I "$ANDROID_JAR" -S android/res -A "$dir/assets" -F "$dir/unsigned.apk"
 (cd "$dir"; zip -q unsigned.apk classes.dex lib/arm64-v8a/libsketchcraft.so)

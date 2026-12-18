@@ -44,6 +44,17 @@ const fs = require("node:fs");
     await page.screenshot({ path: "build/Studio.png" });
     assert.equal(await run("doc.layers.length"), 4);
     assert.equal(await run("validate(doc).version"), 1);
+    fs.writeFileSync(
+      "build/viewport.json",
+      await run("JSON.stringify(viewportPacket(new Set(indexed)))"),
+    );
+    assert.equal(
+      await run(
+        "gpu.resident=gpu.sent;viewportPacket(new Set(indexed)).add.length",
+      ),
+      0,
+    );
+    await run("gpu.resident.clear()");
     await click("#doc");
     await click("#popup button:first-child");
     await click("#confirm");
@@ -52,14 +63,39 @@ const fs = require("node:fs");
       `window.penBatch([{id:-4,phase:'down',type:'pen',x:390,y:345,pressure:.3,tx:10},{id:-4,phase:'cancel',type:'pen',x:390,y:345}])`,
     );
     assert.equal(await run("doc.layers[0].items.length"), 0);
+    await click("#tune");
+    await click("#popup button:first-child");
+    await page.selectOption("[name=pressure]", "light");
+    await click("#penSettings button[value=apply]");
+    await page.waitForFunction("penPrefs.pressure==='light'");
+    await run(`penBatch([{phase:"hover",type:"pen",x:420,y:360,side:true}])`);
+    assert.equal(await run('$("cursor").style.display'), "block");
+    assert.equal(await run('$("cursor").classList.contains("eraser")'), true);
+    await run(`pointer({phase:"down",type:"touch",id:7,x:400,y:300})`);
+    assert.equal(await run("gesture"), null);
+    await run(`penBatch([{phase:"leave",type:"pen",x:400,y:360}])`);
     await click("#t-pencil");
     await run(
-      `window.penBatch([{id:-4,phase:'down',type:'pen',x:390,y:345,pressure:.3,tx:10},{id:-4,phase:'move',type:'pen',x:470,y:390,pressure:.8,ty:35},{id:-4,phase:'up',type:'pen',x:470,y:390}])`,
+      `window.penBatch([{id:-4,phase:'down',type:'pen',x:390,y:345,pressure:.3,tx:10},{id:-4,phase:'move',type:'pen',x:470,y:390,pressure:.8,ty:35,time:15},{id:-4,phase:'prediction',type:'pen',x:487,y:394,time:23,pressure:.8}])`,
     );
+    assert.equal(await run("previewMark(gesture).points.length"), 3);
+    await run(`penBatch([{id:-4,phase:'up',type:'pen',x:470,y:390,time:22}])`);
+    assert.equal(await run("doc.layers[0].items[0].points.length"), 2);
+    assert.ok(await run("doc.layers[0].items[0].points[0][2]>.3"));
     assert.equal(
       await run("validate(doc).layers[0].items[0].points[1][4]"),
       35,
     );
+    await click("#undo");
+    await run(`penBatch([{id:-8,phase:"down",type:"pen",x:400,y:300,pressure:1,side:true},{id:-8,phase:"move",type:"pen",x:445,y:330,pressure:1},{id:-8,phase:"up",type:"pen",x:445,y:330}]);
+      penBatch([{id:-9,phase:"down",type:"pen",x:415,y:375,pressure:.4},{id:-9,phase:"up",type:"pen",x:430,y:380,pressure:.3}])`);
+    await page.waitForFunction("!committing");
+    assert.deepEqual(await run("doc.layers[0].items.map(o=>o.kind)"), [
+      "erase",
+      "pencil",
+    ]);
+    await click("#undo");
+    assert.equal(await run("tool"), "pencil");
     await click("#undo");
     await click("#t-ink");
     await drag(300, 330, 540, 400);
@@ -117,6 +153,7 @@ const fs = require("node:fs");
 
     await page.reload();
     await page.waitForFunction("ready");
+    assert.equal(await run("penPrefs.pressure"), "light");
     assert.equal(await run("JSON.stringify(doc)"), model);
     for (let [i, ext] of ["png", "svg", "sketchcraft"].entries()) {
       await click("#export");

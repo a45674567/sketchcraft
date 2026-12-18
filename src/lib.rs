@@ -152,8 +152,12 @@ impl Kernel {
         }
     }
 }
-fn outline(points: &[Sample], width: f64, kind: &str) -> String {
-    let mut path = String::new();
+// Keep committed SVGs and live GPU paths on the same pressure and tilt curve.
+enum OutlinePart {
+    Quad([(f64, f64); 4]),
+    Dot(f64, f64, f64),
+}
+fn emit_outline(points: &[Sample], width: f64, kind: &str, mut emit: impl FnMut(OutlinePart)) {
     let mut last = None;
     for p in points {
         let tilt = p[3].hypot(p[4]).min(90.) / 90.;
@@ -171,29 +175,37 @@ fn outline(points: &[Sample], width: f64, kind: &str) -> String {
             let l = dx.hypot(dy);
             if l > 0.0001 {
                 let (a, b) = (-dy / l, dx / l);
-                let _ = write!(
-                    path,
-                    "M{:.4} {:.4}L{:.4} {:.4}L{:.4} {:.4}L{:.4} {:.4}Z",
-                    u + a * s,
-                    v + b * s,
-                    u - a * s,
-                    v - b * s,
-                    x - a * r,
-                    y - b * r,
-                    x + a * r,
-                    y + b * r
-                );
+                emit(OutlinePart::Quad([
+                    (u + a * s, v + b * s),
+                    (u - a * s, v - b * s),
+                    (x - a * r, y - b * r),
+                    (x + a * r, y + b * r),
+                ]));
             }
         }
-        let _ = write!(
-            path,
-            "M{:.4} {y:.4}a{r:.4} {r:.4} 0 1 1 {:.4} 0a{r:.4} {r:.4} 0 1 1 {:.4} 0Z",
-            x - r,
-            r * 2.,
-            -r * 2.
-        );
+        emit(OutlinePart::Dot(x, y, r));
         last = Some((x, y, r));
     }
+}
+fn outline(points: &[Sample], width: f64, kind: &str) -> String {
+    let mut path = String::new();
+    emit_outline(points, width, kind, |part| match part {
+        OutlinePart::Quad([(a, b), (c, d), (e, f), (g, h)]) => {
+            let _ = write!(
+                path,
+                "M{a:.4} {b:.4}L{c:.4} {d:.4}L{e:.4} {f:.4}L{g:.4} {h:.4}Z"
+            );
+        }
+        OutlinePart::Dot(x, y, r) => {
+            let _ = write!(
+                path,
+                "M{:.4} {y:.4}a{r:.4} {r:.4} 0 1 1 {:.4} 0a{r:.4} {r:.4} 0 1 1 {:.4} 0Z",
+                x - r,
+                r * 2.,
+                -r * 2.
+            );
+        }
+    });
     path
 }
 fn paint(
@@ -304,3 +316,8 @@ mod wasm {
         BUFFER.with(|b| b.borrow().as_ptr())
     }
 }
+
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod gpu;

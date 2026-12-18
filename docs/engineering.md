@@ -1,10 +1,14 @@
-# Engineering notes · 0.1
+# Engineering notes · 0.2
 
 ## Working implementation
 
-Android hosts a bundled HTML interface in a hardware-accelerated WebView. An Android Java adapter reads historical MotionEvent samples, pressure, angle, side button and cancellation. Samples enter a common input controller. The desktop version uses pointer events and coalesced samples. Predicted points are not used. Android calls Rust directly over JNI. Browsers use the same Rust kernel compiled to WebAssembly.
+Android places a transparent WebView over a TextureView. A dedicated render thread owns the NDK window reference, wgpu surface and Vello renderer. The editor sends the camera, visible IDs in layer order, selection movement and any live stroke. New IDs include paths or sparse PNG tiles. The renderer retains parsed paths and premultiplied textures for visible objects. It evicts offscreen entries and checks budgets of 128 MiB for cached pixel data and 96 MiB for path elements. These limits exclude temporary buffers and driver allocations.
 
-The Rust command enum accepts shape, stroke, index and query operations. Shapes use Craft Geometry and Kurbo. Ink, pencil and marker use pressure-scaled outlines. Pencil adds tilt and repeatable grain. Raster stamps are rendered by PhotoCraft on an aligned, locally rebased surface and stored as sparse 256 × 256 PNG tiles per mark. Eraser masks use destination-out composition. R-tree queries cull offscreen objects. The UI owns document ordering, history and Canvas 2D composition. A live stroke only enters history when finished. History is limited to 64 steps.
+Only one frame can be outstanding. Changes during that interval trigger a fresh frame on acknowledgement. Surface generations discard stale callbacks and reset residency. Canvas 2D draws until the first presentation and takes over on failure. It also handles exports, thumbnails, color sampling, fill and lasso capture. The WebView draws the grid and selection overlays. Live raster brush previews approximate the final PhotoCraft stamps. The browser version uses Canvas 2D and WebAssembly.
+
+The Android input adapter requests unbuffered dispatch, tracks stylus IDs and sends historical MotionEvent samples, device-normalized pressure, tilt, orientation and button state. The editor ignores new touch contacts near the pen when the guard is active. Android cancellation and focus loss clear unfinished gestures. On supported Android 14+ devices, MotionPredictor targets an 8 ms lookahead. The editor limits estimated tails to 32 ms and 60 CSS pixels and excludes them from committed marks. A bounded input queue preserves rapid strokes while raster images decode.
+
+The Rust command enum accepts shape, stroke, index and query operations. Shapes use Craft Geometry and Kurbo. Ink, pencil and marker use pressure-scaled outlines. Pencil adds tilt and repeatable grain. Raster stamps are rendered by PhotoCraft on an aligned, locally rebased surface and stored as sparse 256 × 256 PNG tiles per mark. Eraser masks use destination-out composition. R-tree queries cull offscreen objects. The UI owns document ordering and history. A live stroke only enters history when finished. History is limited to 64 steps.
 
 Version 1 projects are ZIP archives with stored manifest.json and document.json entries, CRC checks, bounded dimensions, and embedded PNG data. Stroke points contain x, y, pressure, tilt X, tilt Y and milliseconds. Documents retain both source samples and derived outlines or raster tiles. No external paths are loaded. Unknown versions are refused. SVG export rasterizes layers containing pencil grain or erasures. The sample's decorative paper texture is specific to the canvas and PNG. The current maximum archive payload is 32 MB, with at most 128 layers and 100,000 objects. Reference images are scaled to fit on import.
 
@@ -14,6 +18,7 @@ The Android app replaces a chunked SQLite snapshot in one transaction with WAL a
 
 | Upstream | Decision |
 |---|---|
+| [wgpu](https://github.com/gfx-rs/wgpu) and [Vello](https://github.com/linebender/vello) | wgpu 30.0.2 and vello_gpu 0.5.0 render paths, layers, images and live strokes on Vulkan. |
 | [PhotoCraft](https://github.com/storytold/photocraft/tree/2f52ef31641dea54bc5f570e4d40e70db5f8d977/crates) | Built paint, raster, color and geom. Use the CPU rasterizer and smoothing response. |
 | [Craft Libraries](https://github.com/storytold/craft-libs/tree/639396c95ef94f4be56189eb83262a4ae8f3b884/crates) | Built geom, cms, tracked and ui-macros at the revision referenced by PhotoCraft. |
 | [Graphite](https://github.com/GraphiteEditor/Graphite/tree/903863467975d2d4f2aeb7271815e8e982d5bd92/libraries/snapping) | Candidate for object snapping. Brush nodes require the Graphene execution context. No code imported. |
@@ -23,14 +28,16 @@ The upstream bootstrap adjusts dependency manifests to select the library subset
 
 ## Galaxy Tab S11 acceptance checklist
 
-1. Record Android build, WebView version, display refresh rate and battery mode. Install a debug build and switch to airplane mode.
-2. Draw slow pressure ramps, tilted pencil shading, dots and fast curves. Check hover, button erasing, palm cancellation, pinch, two-finger undo and three-finger redo. Verify that touch controls still work with a pen.
+The offscreen pixel test and synthetic input tests run on a development machine. The following checks still require a physical tablet.
+
+1. Record Android build, WebView version, display refresh rate and battery mode. Upgrade from 0.1 with the same signing key. Verify recovery in airplane mode. Confirm **Vulkan · wgpu** in Brush settings. Compare the same drawing with native rendering off and on. Rotate, enter split screen and background the app during drawing.
+2. Draw slow pressure ramps, tilted pencil shading, dots and fast curves. Check hover alignment, button erasing and picking, palm cancellation, pinch, two-finger undo and three-finger redo. Alternate motion prediction and each pressure curve. Test rapid taps immediately after a raster stroke. Verify that touch controls still work with a pen.
 3. Pan beyond the paper. Paint across negative tile boundaries. Rotate and zoom. Verify that project reopen keeps off-paper marks while PNG and SVG crop to the artboard.
 4. Export a project, wait for Saved, force-stop the app and relaunch. Compare against the exported copy. Repeat under storage pressure. Test image import and project opening with the Android file picker.
 5. Capture 30-minute Perfetto traces for a representative 10,000-stroke document. Report p95 frame time, process and GPU memory, thermal throttling and dropped frames. Measure pen-to-display latency separately with high-speed video. Targets are 16.67 ms per frame and under 20 ms latency. A 100,000-box index query is only a spatial test.
 
 ## Next engineering milestones
 
-- Compare the CPU/WebView baseline against Vello and wgpu on device. Add an asynchronous operation journal, cache eviction and tiled mipmaps before pursuing production document sizes.
+- Measure the compatibility canvas and native renderer on device. Add an asynchronous operation journal, a memory-aware tile cache and tiled mipmaps before pursuing production document sizes.
 - Implement editable Bézier handles, more brushes, layer masks, color management and interoperable imports. Replace the v1 JSON payload with a versioned migration path if introducing compressed binary objects.
-- Port native input to iPadOS, then tackle technical drawing, animation, optional collaboration and plugins. These features have no implementation in 0.1.
+- Port native input to iPadOS, then tackle technical drawing, animation, optional collaboration and plugins. These features have no implementation in 0.2.

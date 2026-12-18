@@ -19,6 +19,8 @@ public final class Studio extends Activity {
     static { System.loadLibrary("sketchcraft"); }
     private static native String kernel(String request);
     private WebView view;
+    private GpuView gpu;
+    private PenInput pen;
     private SQLiteDatabase db;
     private ValueCallback<Uri[]> picker;
     private byte[] pending;
@@ -26,6 +28,9 @@ public final class Studio extends Activity {
     private void notice(String text){runOnUiThread(()->Toast.makeText(this,text,Toast.LENGTH_LONG).show());}
 
     public final class Bridge {
+        @JavascriptInterface public void prediction(boolean enabled){pen.predict(enabled);}
+        @JavascriptInterface public void enableGpu(boolean enabled){runOnUiThread(()->gpu.enable(enabled));}
+        @JavascriptInterface public void render(int epoch,String frame){gpu.submit(epoch,frame);}
         @JavascriptInterface public String command(String request){return kernel(request);}
         @JavascriptInterface public String last(){
             // Chunk reads stay below CursorWindow's row size.
@@ -72,10 +77,18 @@ public final class Studio extends Activity {
         frame.setFitsSystemWindows(true);
         view=new WebView(this){
             @Override public boolean onTouchEvent(MotionEvent e){
-                sendPenSamples(e);
+                pen.touch(e);
                 return super.onTouchEvent(e);
             }
+            @Override public boolean onHoverEvent(MotionEvent e){
+                pen.hover(e);
+                return super.onHoverEvent(e);
+            }
         };
+        pen=new PenInput(view);
+        gpu=new GpuView(this,view);
+        view.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        frame.addView(gpu);
         frame.addView(view);setContentView(frame);
         WebSettings s=view.getSettings();
         s.setJavaScriptEnabled(true);s.setAllowFileAccess(false);s.setAllowContentAccess(false);
@@ -108,34 +121,13 @@ public final class Studio extends Activity {
         });
         view.loadUrl(ROOT+"index.html");
     }
-    private void sendPenSamples(MotionEvent e){
-        int a=e.getActionMasked();
-        JSONArray events=new JSONArray();
-        for(int i=0;i<e.getPointerCount();i++){
-            int type=e.getToolType(i);
-            if(type!=MotionEvent.TOOL_TYPE_STYLUS&&type!=MotionEvent.TOOL_TYPE_ERASER)continue;
-            if(a!=MotionEvent.ACTION_CANCEL&&a!=MotionEvent.ACTION_MOVE&&e.getActionIndex()!=i)continue;
-            boolean down=a==MotionEvent.ACTION_DOWN||a==MotionEvent.ACTION_POINTER_DOWN;
-            boolean up=a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_POINTER_UP;
-            boolean cancel=a==MotionEvent.ACTION_CANCEL||(up&&(e.getFlags()&MotionEvent.FLAG_CANCELED)!=0);
-            if(down)view.requestUnbufferedDispatch(e);
-            for(int h=0;h<=e.getHistorySize();h++){
-                boolean past=h<e.getHistorySize();
-                double tilt=past?e.getHistoricalAxisValue(MotionEvent.AXIS_TILT,i,h):e.getAxisValue(MotionEvent.AXIS_TILT,i);
-                double theta=past?e.getHistoricalOrientation(i,h):e.getOrientation(i);
-                try{
-                    events.put(new JSONObject().put("phase",past?"move":cancel?"cancel":down?"down":up?"up":"move")
-                        .put("type","pen").put("id",-1-e.getPointerId(i))
-                        .put("x",past?e.getHistoricalX(i,h):e.getX(i)).put("y",past?e.getHistoricalY(i,h):e.getY(i))
-                        .put("pressure",past?e.getHistoricalPressure(i,h):e.getPressure(i))
-                        .put("time",past?e.getHistoricalEventTime(h):e.getEventTime())
-                        .put("tx",Math.toDegrees(Math.atan(Math.tan(tilt)*Math.sin(theta))))
-                        .put("ty",Math.toDegrees(Math.atan(-Math.tan(tilt)*Math.cos(theta))))
-                        .put("erase",type==MotionEvent.TOOL_TYPE_ERASER||e.isButtonPressed(MotionEvent.BUTTON_STYLUS_PRIMARY)));
-                }catch(JSONException ignored){}
-            }
-        }
-        if(events.length()>0)view.evaluateJavascript("window.penBatch && window.penBatch("+events+")",null);
+    @Override protected void onPause(){
+        pen.cancel();
+        super.onPause();
+    }
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        if(!focused && pen!=null)pen.cancel();
     }
     @Override protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
@@ -153,5 +145,5 @@ public final class Studio extends Activity {
         }
     }
     @Override public void onBackPressed(){if(view.canGoBack())view.goBack();else super.onBackPressed();}
-    @Override protected void onDestroy(){view.destroy();db.close();super.onDestroy();}
+    @Override protected void onDestroy(){gpu.close();view.destroy();db.close();super.onDestroy();}
 }

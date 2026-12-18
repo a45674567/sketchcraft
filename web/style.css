@@ -676,3 +676,42 @@ dialog input {
 .colorRow #color {
   flex-shrink: 0;
 }
+html.native-view,
+html.native-view body {
+  background: transparent;
+}
+#cursor.eraser {
+  border: 2px dashed #af3f1c;
+  background: #fff3;
+}
+#backend {
+  color: var(--teal);
+  font-size: 13px;
+  margin: 8px 0 20px;
+}
+#penSettings label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#penSettings select {
+  padding: 6px 9px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+}
+#penSettings input {
+  margin: 0;
+  accent-color: var(--teal);
+  width: 18px;
+  height: 18px;
+}
+#penSettings [value="apply"] {
+  margin-top: 24px;
+  width: 100%;
+  background: var(--teal);
+  color: white;
+  height: 40px;
+}

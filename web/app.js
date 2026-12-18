@@ -485,21 +485,27 @@ function draw() {
   );
   let c = ctx;
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
-  c.fillStyle = "#f1f2ee";
-  c.fillRect(0, 0, W, H);
-  c.fillStyle = "#cbd0ca";
-  for (let x = cx % 22; x < W; x += 22)
-    for (let y = cy % 22; y < H; y += 22) c.fillRect(x, y, 1.35, 1.35);
-  c.save();
-  transform(c);
-  c.save();
-  c.shadowColor = "#253d3530";
-  c.shadowBlur = 18;
-  c.shadowOffsetY = 4;
-  c.fillStyle = doc.paper;
-  c.fillRect(0, 0, doc.width, doc.height);
-  c.restore();
-  scene(c, visible, true);
+  if (renderNative(visible)) {
+    c.clearRect(0, 0, W, H);
+    c.save();
+    transform(c);
+  } else {
+    c.fillStyle = "#f1f2ee";
+    c.fillRect(0, 0, W, H);
+    c.fillStyle = "#cbd0ca";
+    for (let x = cx % 22; x < W; x += 22)
+      for (let y = cy % 22; y < H; y += 22) c.fillRect(x, y, 1.35, 1.35);
+    c.save();
+    transform(c);
+    c.save();
+    c.shadowColor = "#253d3530";
+    c.shadowBlur = 18;
+    c.shadowOffsetY = 4;
+    c.fillStyle = doc.paper;
+    c.fillRect(0, 0, doc.width, doc.height);
+    c.restore();
+    scene(c, visible, true);
+  }
   if (grid) {
     c.lineWidth = 0.75 / zoom;
     c.strokeStyle = "#375a6c40";
@@ -614,7 +620,7 @@ function generate(o) {
   return { ...o, ...data };
 }
 function previewStroke(c, g) {
-  let o = g.stroke;
+  let o = previewMark(g);
   if (
     shapes.includes(o.kind) ||
     (["pencil", "ink", "marker"].includes(o.kind) && o.points.length <= 512)
@@ -650,6 +656,7 @@ async function finish(g) {
     gesture = null;
     committing = false;
     invalidate();
+    if (queuedPen.length) queueMicrotask(drainPen);
   }
 }
 function setTool(t) {
@@ -834,7 +841,7 @@ function stylusPoint(e) {
   let p = world(e.x, e.y);
   return [
     ...p,
-    e.type === "pen" ? clamp(e.pressure || 0.03, 0.03, 1) : 1,
+    e.type === "pen" ? pressureCurve(e.pressure) : 1,
     e.tx || 0,
     e.ty || 0,
     e.time || 0,
@@ -859,6 +866,12 @@ function pointer(e) {
     return;
   }
   if (phase === "down") {
+    if (
+      type === "touch" &&
+      penPrefs.guard &&
+      (contactPen !== null || performance.now() < hoverUntil)
+    )
+      return;
     if (gesture?.type === "pen" && type === "touch") return;
     if (type === "pen" && gesture?.type === "touch") {
       contacts.clear();
@@ -889,7 +902,7 @@ function pointer(e) {
     }
     if (gesture) return;
     let down = world(x, y),
-      mode = tool,
+      mode = e.erase ? "erase" : e.pick ? "picker" : tool,
       base = { id, x, y, type, down };
     if (space || mode === "hand" || (penOnly && type === "touch") || e.middle)
       gesture = { ...base, mode: "pan", cx, cy };
@@ -904,14 +917,21 @@ function pointer(e) {
       refresh();
       invalidate();
     } else if (mode === "picker") {
-      const rgb = ctx.getImageData(x * dpr, y * dpr, 1, 1).data;
+      // Sample the document even when the UI overlay is transparent.
+      const probe = canvas(1, 1).getContext("2d");
+      probe.translate(0.5 - x, 0.5 - y);
+      transform(probe);
+      probe.fillStyle = doc.paper;
+      probe.fillRect(0, 0, doc.width, doc.height);
+      scene(probe);
+      const rgb = probe.getImageData(0, 0, 1, 1).data;
       pickColor(
         "#" +
           Array.from(rgb.slice(0, 3), (v) =>
             v.toString(16).padStart(2, "0"),
           ).join(""),
       );
-      setTool(lastBrush);
+      if (!e.pick) setTool(lastBrush);
     } else if (writable()) {
       if (mode === "lasso" || mode === "fill") {
         gesture = { ...base, mode, points: [down] };
@@ -921,9 +941,9 @@ function pointer(e) {
         ...base,
         mode: "draw",
         stroke: {
-          kind: e.erase ? "erase" : mode,
-          width: size,
-          alpha,
+          kind: mode,
+          width: e.erase ? 38 : size,
+          alpha: e.erase ? 1 : alpha,
           color,
           points: [stylusPoint(e)],
           seed: Math.floor(Math.random() * 4294967295),
@@ -999,19 +1019,6 @@ function pointer(e) {
     invalidate();
   }
 }
-let penActive = false;
-window.penBatch = (events) => {
-  for (let e of events) {
-    e.x /= devicePixelRatio;
-    e.y /= devicePixelRatio;
-    if (e.phase === "down")
-      penActive = document.elementFromPoint(e.x, e.y) === stage;
-    if (!penActive) continue;
-    e.y -= stage.getBoundingClientRect().top;
-    guarded(pointer)(e);
-    if (e.phase === "up" || e.phase === "cancel") penActive = false;
-  }
-};
 for (let phase of ["down", "move", "up", "cancel"])
   stage.addEventListener(
     "pointer" + phase,
@@ -1021,6 +1028,7 @@ for (let phase of ["down", "move", "up", "cancel"])
       let y0 = stage.getBoundingClientRect().top;
       if (phase === "move") {
         const cur = $("cursor");
+        cur.classList.remove("eraser");
         cur.style.display =
           !contacts.size &&
           e.pointerType !== "touch" &&
@@ -1057,6 +1065,7 @@ stage.onwheel = (e) => {
 };
 window.onblur = () => {
   space = false;
+  window.cancelPen();
   contacts.clear();
   if (!committing) gesture = null;
   invalidate();
@@ -1294,7 +1303,7 @@ function help() {
       "Draw on or beyond the paper. Use the hand or hold Space to pan. Pinch to zoom and rotate. Tap with two or three fingers for undo or redo.",
       "A lifts pixels with the lasso. F fills a connected area on the active layer. V selects objects. Drag to move, use + / − to scale, or choose a new color or width. B ink · P pencil · E erase · I eyedropper · 0 fit · Tab hide panels.",
       "The latest drawing saves locally. Export a .sketchcraft copy before switching projects. PNG and SVG use the paper bounds.",
-      "Engine 0.1 · PhotoCraft, Craft Geometry and Rust dependencies.",
+      "Engine 0.2 · PhotoCraft, Craft Geometry, Vello, wgpu and Rust dependencies.",
     ],
     () => {
       if (window.bundledLicenses) {
@@ -1355,6 +1364,7 @@ function setup() {
     );
   $("tune").onclick = () =>
     pop($("tune"), [
+      ["ink", native ? "S Pen & renderer" : "Pen settings", penSettings],
       [
         "tune",
         "Smoothing: " + Math.round(smooth * 100) + "%",
@@ -1370,6 +1380,8 @@ function setup() {
         penOnly ? "Enable finger drawing" : "Pen only drawing",
         () => {
           penOnly = !penOnly;
+          penPrefs.penOnly = penOnly;
+          savePen();
           toast(penOnly ? "Finger pans · Pen draws" : "Finger drawing enabled");
         },
       ],
@@ -1495,6 +1507,7 @@ async function launch() {
   window.onresize = resize;
   $("status").textContent = last ? "Saved" : "";
   ready = true;
+  loadPen();
   $("toast").hidden = true;
   if (warning) toast(warning);
 }
