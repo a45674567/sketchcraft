@@ -190,6 +190,8 @@ function validate(d) {
             "paint",
             "soft",
             "erase",
+            "maskHide",
+            "maskRestore",
             "line",
             "ellipse",
             "rect",
@@ -213,6 +215,19 @@ function validate(d) {
         check(
           typeof o.d === "string" &&
             /^[ MmLlAaCcQqSsTtHhVvZzEe0-9+.,-]+$/.test(o.d),
+        );
+      if (isMask(o.kind))
+        check(
+          !o.tiles &&
+            typeof o.d === "string" &&
+            !o.x &&
+            !o.y &&
+            (o.scale ?? 1) === 1,
+        );
+      if (o.tip !== undefined)
+        check(
+          o.kind === "paint" &&
+            validBrush({ tip: o.tip, name: o.brushName, width: o.width }),
         );
       if (o.width !== undefined) check(range(o.width, 0.1, 256));
       if (o.kind === "pencil") check(Number.isInteger(o.seed));

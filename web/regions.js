@@ -5,6 +5,7 @@ function layerRegion(x, y, w, h) {
   const c = canvas(w, h).getContext("2d", { willReadFrequently: true });
   c.translate(-x, -y);
   for (let o of doc.layers[active].items) {
+    if (isMask(o.kind)) continue;
     let [l, t, r, b] = box(o);
     if (r >= x && l <= x + w && b >= y && t <= y + h) drawItem(c, o);
   }

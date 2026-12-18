@@ -225,10 +225,46 @@ function togglePanels(which) {
   closeTools();
 }
 function setupStudio() {
+  $("theme").onclick = appearanceMenu;
+  systemNight.addEventListener("change", window.syncTheme);
+  window.syncTheme();
   palette = savedColors("palette", palette);
   $("leftTab").onclick = () => togglePanels("hideTools");
   $("rightTab").onclick = () => togglePanels("hide");
   $("quick").onclick = () => quickTools();
   $("color").onclick = showColors;
   window.addEventListener("resize", closeTools);
+}
+
+// Follow Android's actual configuration, even on WebViews hosted by a light Activity.
+const systemNight = matchMedia("(prefers-color-scheme: dark)");
+let appearance = readSetting("theme", "system"),
+  dark = false;
+window.syncTheme = () => {
+  dark =
+    appearance === "dark" ||
+    (appearance === "system" && (native?.night?.() ?? systemNight.matches));
+  document.documentElement.classList.toggle("dark", dark);
+  $("theme").innerHTML = icon(dark ? "sun" : "moon");
+  $("theme").title = "Appearance · " + appearance;
+  native?.darkBars?.(dark);
+  if (ready) invalidate();
+};
+function appearanceMenu() {
+  pop(
+    $("theme"),
+    [
+      ["system", "Use device theme", "panels"],
+      ["light", "Light", "sun"],
+      ["dark", "Dark", "moon"],
+    ].map(([key, label, symbol]) => [
+      key === appearance ? "check" : symbol,
+      label,
+      () => {
+        appearance = key;
+        writeSetting("theme", key);
+        window.syncTheme();
+      },
+    ]),
+  );
 }

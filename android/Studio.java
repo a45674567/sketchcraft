@@ -3,6 +3,7 @@ package org.sketchcraft;
 
 import android.app.Activity;
 import android.content.*;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.net.Uri;
@@ -27,7 +28,27 @@ public final class Studio extends Activity {
     private static final String ROOT="https://local.sketchcraft.invalid/";
     private void notice(String text){runOnUiThread(()->Toast.makeText(this,text,Toast.LENGTH_LONG).show());}
 
+    @Override public void onConfigurationChanged(Configuration config){
+        super.onConfigurationChanged(config);
+        if(view!=null)view.evaluateJavascript("window.syncTheme && window.syncTheme()",null);
+    }
     public final class Bridge {
+        @JavascriptInterface public boolean night(){
+            return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+        }
+        @JavascriptInterface public void darkBars(boolean dark){
+            runOnUiThread(()->{
+                Window window=getWindow();
+                int color=dark?0xff22272c:0xffffffff;
+                window.setStatusBarColor(color);
+                window.setNavigationBarColor(color);
+                View decor=window.getDecorView();
+                decor.setBackgroundColor(color);
+                int light=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                int flags=decor.getSystemUiVisibility();
+                decor.setSystemUiVisibility(dark?flags&~light:flags|light);
+            });
+        }
         @JavascriptInterface public void prediction(boolean enabled){pen.predict(enabled);}
         @JavascriptInterface public void enableGpu(boolean enabled){runOnUiThread(()->gpu.enable(enabled));}
         @JavascriptInterface public void render(int epoch,String frame){gpu.submit(epoch,frame);}

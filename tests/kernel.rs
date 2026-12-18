@@ -53,3 +53,22 @@ fn viewport_culls_100k() {
         json!([50])
     );
 }
+
+#[test]
+fn studio_tip_and_texture_are_reproducible() {
+    let mut k = Kernel::default();
+    let mut cmd = stroke("paint", 50., 1.);
+    let original = k.run(&cmd.to_string()).unwrap();
+    cmd["tip"] = json!({"hardness":75,"flow":82,"spacing":10,"roundness":52,"angle":30,
+        "texture":null,"depth":95,"scale":140,"pressure":true,"transfer":false});
+    let smooth = k.run(&cmd.to_string()).unwrap();
+    assert_ne!(smooth, original);
+    for texture in ["noise", "canvas", "paper", "dots", "wash"] {
+        cmd["tip"]["texture"] = json!(texture);
+        let first = k.run(&cmd.to_string()).unwrap();
+        assert_ne!(first, smooth, "texture {texture}");
+        assert_eq!(first, k.run(&cmd.to_string()).unwrap());
+    }
+    cmd["tip"]["spacing"] = json!(0);
+    assert!(k.run(&cmd.to_string()).is_err());
+}

@@ -29,6 +29,8 @@ struct Frame {
     camera: [f64; 6],
     #[serde(default)]
     grain: bool,
+    #[serde(default)]
+    dark: bool,
     layers: Vec<Layer>,
     #[serde(default)]
     add: Vec<(u32, Object)>,
@@ -38,6 +40,8 @@ struct Frame {
 #[derive(Deserialize)]
 struct Layer {
     ids: Vec<u32>,
+    #[serde(default)]
+    mask: Vec<u32>,
     opacity: f32,
     blend: String,
 }
@@ -376,7 +380,7 @@ impl Renderer {
             stroke: matches!(o.kind.as_str(), "rect" | "ellipse" | "line")
                 .then(|| stroke(o.width.unwrap_or(1.))),
             clip: o.kind == "path",
-            erase: o.kind == "erase",
+            erase: matches!(o.kind.as_str(), "erase" | "maskRestore"),
         };
         used.1 += entry.costs().1;
         if entry.pattern.is_some() {
@@ -386,6 +390,24 @@ impl Renderer {
             return Err("GPU scene limit".into());
         }
         Ok(entry)
+    }
+    fn begin_mask(
+        &self,
+        l: &Layer,
+        scene: &mut Scene,
+        bindings: &mut TextureBindings,
+        camera: Affine,
+        board: &Rect,
+    ) -> Result<()> {
+        scene.reset_transform();
+        scene.push_blend_layer(BlendMode::new(Mix::Normal, Compose::DestOut));
+        for id in &l.mask {
+            self.cache
+                .get(id)
+                .ok_or("Missing mask")?
+                .draw(scene, bindings, camera, board);
+        }
+        Ok(())
     }
     pub fn render(&mut self, target: &TextureView, input: &str) -> Result<()> {
         let mut frame: Frame = serde_json::from_str(input).map_err(|e| e.to_string())?;
@@ -411,7 +433,7 @@ impl Renderer {
         let visible: HashSet<_> = frame
             .layers
             .iter()
-            .flat_map(|l| l.ids.iter().copied())
+            .flat_map(|l| l.ids.iter().chain(&l.mask).copied())
             .collect();
         let mut used = (0, 0);
         self.cache.retain(|id, entry| {
@@ -435,7 +457,11 @@ impl Renderer {
             Affine::scale_non_uniform(w as f64 / frame.screen[0], h as f64 / frame.screen[1])
                 * Affine::translate((0., frame.top));
         let camera = screen * Affine::new(frame.camera);
-        scene.set_paint(Color::from_rgb8(241, 242, 238));
+        scene.set_paint(if frame.dark {
+            Color::from_rgb8(21, 25, 29)
+        } else {
+            Color::from_rgb8(241, 242, 238)
+        });
         scene.fill_rect(&Rect::new(0., 0., w as f64, h as f64));
         let board = Rect::new(0., 0., frame.board[0], frame.board[1]);
         scene.set_transform(camera);
@@ -464,6 +490,15 @@ impl Renderer {
                 }
                 obj.draw(&mut scene, &mut bindings, tr, &board);
             }
+            let is_mask = live
+                .as_ref()
+                .is_some_and(|v| matches!(v.kind.as_str(), "maskHide" | "maskRestore"));
+            let masked = !l.mask.is_empty() || is_mask;
+            // Accumulate hidden coverage separately. Restoring removes coverage
+            // from this inner layer without modifying any underlying mark.
+            if is_mask {
+                self.begin_mask(l, &mut scene, &mut bindings, camera, &board)?;
+            }
             if let Some(live) = live {
                 let paint = if live.kind == "pencil" {
                     let pigment = rgb(&live.color)?;
@@ -478,6 +513,12 @@ impl Renderer {
                     None
                 };
                 live.draw(&mut scene, camera, paint)?;
+            }
+            if masked {
+                if !is_mask {
+                    self.begin_mask(l, &mut scene, &mut bindings, camera, &board)?;
+                }
+                scene.pop_layer();
             }
             scene.pop_layer();
         }
@@ -561,7 +602,7 @@ impl Live {
                 path.close_path();
             }
         });
-        erase(scene, self.kind == "erase");
+        erase(scene, matches!(self.kind.as_str(), "erase" | "maskRestore"));
         scene.fill_path(&path);
         erase(scene, false);
         Ok(())

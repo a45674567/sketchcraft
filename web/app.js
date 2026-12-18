@@ -50,6 +50,9 @@ let palette = [
 ];
 const names = {
   fill: "Bucket fill",
+  smudge: "Smudge",
+  maskHide: "Hide mask",
+  maskRestore: "Restore mask",
   lasso: "Lasso",
   ink: "Ink pen",
   pencil: "Pencil",
@@ -72,6 +75,7 @@ const tools = [
   "ink",
   "pencil",
   "paint",
+  "smudge",
   "fill",
   "erase",
   "-",
@@ -84,6 +88,7 @@ const tools = [
 ];
 const shortcuts = {
   f: "fill",
+  s: "smudge",
   a: "lasso",
   v: "select",
   b: "ink",
@@ -385,7 +390,8 @@ function drawItem(c, o) {
   }
   c.transform(...objectTransform(o));
   c.globalAlpha *= o.alpha;
-  if (o.kind === "erase") c.globalCompositeOperation = "destination-out";
+  if (o.kind === "erase" || o.kind === "maskRestore")
+    c.globalCompositeOperation = "destination-out";
   if (o.tiles) {
     for (let t of o.tiles) {
       let img = bitmap.get(t);
@@ -428,14 +434,7 @@ function scene(c, visible, preview = false) {
     b.resetTransform();
     b.clearRect(0, 0, buffer.width, buffer.height);
     b.setTransform(matrix);
-    for (const o of l.items) {
-      if (visible && !visible.has(o) && o !== selected) continue;
-      if (preview && gesture?.mode === "move" && o === selected)
-        drawItem(b, gesture.next || o);
-      else drawItem(b, o);
-    }
-    if (preview && i === active && gesture?.mode === "draw")
-      previewStroke(b, gesture);
+    drawLayer(b, l, visible, preview && i === active);
     c.globalCompositeOperation =
       !l.blend || l.blend === "normal" ? "source-over" : l.blend;
     c.globalAlpha = l.opacity;
@@ -483,20 +482,20 @@ function draw() {
   );
   let c = ctx;
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
-  if (renderNative(visible)) {
+  if (gesture?.mode !== "smudge" && renderNative(visible)) {
     c.clearRect(0, 0, W, H);
     c.save();
     transform(c);
   } else {
-    c.fillStyle = "#f1f2ee";
+    c.fillStyle = dark ? "#15191d" : "#f1f2ee";
     c.fillRect(0, 0, W, H);
-    c.fillStyle = "#cbd0ca";
+    c.fillStyle = dark ? "#383f45" : "#cbd0ca";
     for (let x = cx % 22; x < W; x += 22)
       for (let y = cy % 22; y < H; y += 22) c.fillRect(x, y, 1.35, 1.35);
     c.save();
     transform(c);
     c.save();
-    c.shadowColor = "#253d3530";
+    c.shadowColor = dark ? "#0008" : "#253d3530";
     c.shadowBlur = 18;
     c.shadowOffsetY = 4;
     c.fillStyle = doc.paper;
@@ -527,6 +526,17 @@ function draw() {
     c.stroke();
   }
   drawGuides(c);
+  if (gesture?.mode === "smudge") {
+    const [x, y] = gesture.points.at(-1);
+    c.beginPath();
+    c.arc(x, y, gesture.diameter / 2, 0, Math.PI * 2);
+    c.lineWidth = 2 / zoom;
+    c.strokeStyle = "#ffffffbd";
+    c.stroke();
+    c.lineWidth = 1 / zoom;
+    c.strokeStyle = "#1a3839";
+    c.stroke();
+  }
   if (gesture?.mode === "lasso") {
     const outline = lassoPath(gesture.points);
     c.save();
@@ -568,7 +578,7 @@ function occupied(t, x, y) {
 function hit(x, y) {
   for (let i = 0; i < doc.layers.length; i++) {
     const l = doc.layers[i];
-    if (l.off || l.locked) continue;
+    if (l.off || l.locked || hiddenAt(l, x, y)) continue;
     for (let j = l.items.length - 1; j >= 0; j--) {
       const o = l.items[j],
         [a, b, u, v] = box(o);
@@ -579,7 +589,7 @@ function hit(x, y) {
         y > v + 4 / zoom
       )
         continue;
-      if (o.alpha === 0) continue;
+      if (o.alpha === 0 || isMask(o.kind)) continue;
       let [s, , , , dx, dy] = objectTransform(o),
         p = (x - dx) / s,
         q = (y - dy) / s;
@@ -606,7 +616,8 @@ function generate(o) {
     ? { op: "shape", kind, rect: [p[0], p[1], q[0], q[1]], grid: o.grid || 0 }
     : {
         op: "stroke",
-        kind,
+        kind: isMask(kind) ? "ink" : kind,
+        tip: o.tip,
         width,
         points,
         smoothing,
@@ -621,6 +632,7 @@ function generate(o) {
 function previewStroke(c, g) {
   let o = previewMark(g);
   if (
+    isMask(o.kind) ||
     shapes.includes(o.kind) ||
     (["pencil", "ink", "marker"].includes(o.kind) && o.points.length <= 512)
   )
@@ -631,7 +643,8 @@ function previewStroke(c, g) {
     c.lineWidth = o.width;
     c.strokeStyle = o.color;
     c.lineJoin = c.lineCap = "round";
-    if (o.kind === "erase") c.globalCompositeOperation = "destination-out";
+    if (o.kind === "erase" || o.kind === "maskRestore")
+      c.globalCompositeOperation = "destination-out";
     if (o.kind === "soft") c.globalAlpha *= 0.6;
     c.beginPath();
     const a = o.points;
@@ -682,7 +695,15 @@ function syncBrush() {
     : shapes.includes(t)
       ? "Shape"
       : "Brush";
-  $("brushName").textContent = names[t] || "Artwork";
+  $("brushName").textContent =
+    (t === "paint"
+      ? selected
+        ? selected.brushName
+        : paintBrush?.name
+      : null) ||
+    names[t] ||
+    "Artwork";
+  $("mask").classList.toggle("on", isMask(tool));
   $("size").disabled =
     ["fill", "lasso"].includes(tool) ||
     (!!selected && (!selected.points || !!selected.tiles));
@@ -698,6 +719,7 @@ function syncBrush() {
   $("color").style.backgroundColor = color;
   $("dropper").classList.toggle("on", tool === "picker");
   $("hex").value = color.toUpperCase();
+  $("swatch").style.background = previewPaper(color);
   let c = $("swatch").getContext("2d");
   c.clearRect(0, 0, 144, 56);
   c.fillStyle = color;
@@ -733,6 +755,8 @@ function refresh() {
   doc.layers.forEach((l, i) => {
     let row = document.createElement("div");
     row.className = "layer" + (i === active ? " active" : "");
+    if (l.items.some((o) => isMask(o.kind))) row.classList.add("masked");
+    row.classList.toggle("disabledMask", !!l.maskOff);
     const eye = button(
       l.off ? "Show layer" : "Hide layer",
       l.off ? "hidden" : "eye",
@@ -741,7 +765,7 @@ function refresh() {
     const thumb = canvas(84, 66),
       c = thumb.getContext("2d");
     c.scale(84 / doc.width, 66 / doc.height);
-    l.items.forEach((o) => drawItem(c, o));
+    drawLayer(c, l);
     let text = document.createElement("span");
     text.textContent = l.name;
     let more = button("Layer options", l.locked ? "lock" : "more", () =>
@@ -802,6 +826,7 @@ function layerMenu(i, at) {
       l.locked ? "Unlock" : "Lock",
       () => layerChange({ locked: !l.locked }, i),
     ],
+    ["mask", "Layer mask", () => maskMenu(i, at)],
     ["layers", "Move up", () => move(-1)],
     ["layers", "Move down", () => move(1)],
     [
@@ -925,6 +950,20 @@ function pointer(e) {
       gesture = { ...base, mode: "picker", temporary: e.pick };
       sampleAt(gesture, x, y);
     } else if (writable()) {
+      if (isMask(mode) && doc.layers[active].maskOff)
+        return toast("Enable this layer’s mask first");
+      if (mode === "smudge") {
+        gesture = {
+          ...base,
+          mode,
+          points: [down],
+          diameter: size,
+          strength: alpha,
+          work: 0,
+        };
+        invalidate();
+        return;
+      }
       if (mode === "lasso" || mode === "fill") {
         gesture = { ...base, mode, points: [down] };
         return;
@@ -934,6 +973,9 @@ function pointer(e) {
         mode: "draw",
         stroke: {
           kind: mode,
+          ...(mode === "paint" && paintBrush
+            ? { tip: paintBrush.tip, brushName: paintBrush.name }
+            : {}),
           width: e.erase ? 38 : size,
           alpha: e.erase ? 1 : alpha,
           color,
@@ -996,6 +1038,15 @@ function pointer(e) {
           x: (selected.x || 0) + p[0] - g.down[0],
           y: (selected.y || 0) + p[1] - g.down[1],
         };
+    }
+    if (g.mode === "smudge") {
+      pullPigment(g, world(x, y));
+      if (phase === "up") {
+        gesture = null;
+        invalidate();
+        finishSmudge(g);
+      } else invalidate();
+      return;
     }
     if (g.mode === "lasso" || g.mode === "fill") {
       if (g.mode === "lasso") g.points.push(world(x, y));
@@ -1125,10 +1176,14 @@ function svg() {
       '" opacity="' +
       l.opacity +
       '">';
-    if (l.items.some((o) => o.kind === "erase" || o.kind === "pencil")) {
+    if (
+      l.items.some(
+        (o) => isMask(o.kind) || o.kind === "erase" || o.kind === "pencil",
+      )
+    ) {
       let temp = canvas(w, h),
         c = temp.getContext("2d");
-      l.items.forEach((o) => drawItem(c, o));
+      drawLayer(c, l);
       s +=
         '<image width="' +
         w +
@@ -1294,6 +1349,7 @@ function docMenu(e) {
         resetView();
       },
     ],
+    ["moon", "Appearance", appearanceMenu],
     ["image", "Load sample artwork", () => replaceDoc(alpine())],
     ["help", "Help & licenses", help],
   ]);
@@ -1304,8 +1360,9 @@ function help() {
     [
       "Draw on or beyond the paper. Use the hand or hold Space to pan. Pinch to zoom and rotate. Tap with two or three fingers for undo or redo.",
       "A lifts pixels with the lasso. F fills a connected area on the active layer. V selects objects. Drag to move, use + / − to scale, or choose a new color or width. B ink · P pencil · E erase · I eyedropper · 0 fit · Tab hide panels · Q quick tools · C color wheel. Hold the pen tip still to open quick tools, or hold at the end of a stroke to recognize a shape.",
+      "Open Brush studio with the brush icon to make presets or edit a selected paint stroke. S smudges the active layer. Use the mask icon by Layers to hide or restore paint. The sun or moon icon changes the interface theme.",
       "The latest drawing saves locally. Export a .sketchcraft copy before switching projects. PNG and SVG use the paper bounds.",
-      "Engine 0.3 · iro.js, PhotoCraft, Craft Geometry, Vello, wgpu and Rust dependencies.",
+      "Engine 0.4 · iro.js, PhotoCraft, Craft Geometry, Vello, wgpu and Rust dependencies.",
     ],
     () => {
       if (window.bundledLicenses) {
@@ -1326,15 +1383,24 @@ function scalePick(f) {
     });
 }
 function chooseBrush(t) {
+  if (t === "paint") paintBrush = null;
   size =
-    { pencil: 5, ink: 8, marker: 28, paint: 32, soft: 62, erase: 38 }[t] ||
-    size;
-  alpha = { pencil: 0.72, marker: 0.45 }[t] || 1;
+    {
+      pencil: 5,
+      ink: 8,
+      marker: 28,
+      paint: 32,
+      soft: 62,
+      erase: 38,
+      smudge: 54,
+    }[t] || size;
+  alpha = { pencil: 0.72, marker: 0.45, smudge: 0.7 }[t] || 1;
   setTool(t);
 }
 function setup() {
   loadSnaps();
   setupStudio();
+  setupPainting();
   for (let t of tools) {
     if (t === "-") {
       let hr = document.createElement("div");
@@ -1350,7 +1416,7 @@ function setup() {
     let b = button(label, t, () =>
       t === "image"
         ? fileOpen(true)
-        : ["ink", "pencil", "paint", "erase"].includes(t)
+        : ["ink", "pencil", "paint", "erase", "smudge"].includes(t)
           ? chooseBrush(t)
           : setTool(t),
     );
@@ -1358,14 +1424,16 @@ function setup() {
     $("tools").append(b);
   }
   $("preset").onclick = () =>
-    pop(
-      $("preset"),
-      ["ink", "pencil", "marker", "paint", "soft", "erase"].map((t) => [
-        { soft: "paint", marker: "ink" }[t] || t,
-        names[t],
-        () => chooseBrush(t),
-      ]),
-    );
+    pop($("preset"), [
+      ["paint", "Brush studio…", editBrush],
+      ...["ink", "pencil", "marker", "paint", "soft", "erase", "smudge"].map(
+        (t) => [
+          { soft: "paint", marker: "ink" }[t] || t,
+          names[t],
+          () => chooseBrush(t),
+        ],
+      ),
+    ]);
   $("tune").onclick = () =>
     pop($("tune"), [
       ["ink", native ? "S Pen & renderer" : "Pen settings", penSettings],
@@ -1389,6 +1457,7 @@ function setup() {
           toast(penOnly ? "Finger pans · Pen draws" : "Finger drawing enabled");
         },
       ],
+      ["paint", "Brush studio", editBrush],
       ["grid", "Grid and snapping", gridMenu],
     ]);
   $("size").oninput = () => {
@@ -1480,7 +1549,8 @@ function setup() {
       invalidate();
     }
     if (k === "0") resetView();
-    if (shortcuts[k]) setTool(shortcuts[k]);
+    if (k === "s") chooseBrush("smudge");
+    else if (shortcuts[k]) setTool(shortcuts[k]);
     if ((k === "delete" || k === "backspace") && selected) $("remove").click();
   });
   window.onkeyup = (e) => {

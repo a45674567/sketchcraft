@@ -17,6 +17,16 @@ The editor opens with an original layered sample. Choose **Alpine Lake → New d
 
 **Only the latest working drawing autosaves.** Export a SketchCraft copy before starting another project, changing browsers or uninstalling. Browser storage availability varies for local files. Undo history stays in memory. There is no account, telemetry or network service.
 
+## Painting and appearance in 0.4
+
+- Tap the sun or moon in the toolbar to choose **Light**, **Dark** or **Use device theme**. This choice stays on the device. The paper, artwork and exports keep their original colors.
+- Tap the paintbrush next to **Brush** to open **Brush studio**. Start with one of eight presets, tune the tip, texture and pen pressure settings, then tap **Use brush**. **Save copy** stores up to 24 named presets locally.
+- To repaint a stroke, select a round, soft or textured paint mark and reopen Brush studio. Change the settings and tap **Update stroke**. The saved stroke retains its samples and brush settings even if the preset is deleted.
+- Tap the mask icon by **Layers** and choose **Paint to hide**. Return to the same menu to restore areas, temporarily disable the mask or remove it. Masks affect all content on their layer, including future marks. Pick any drawing tool to stop masking.
+- Drag the **Smudge** tool (S) through pigment on the active layer. Size sets the pickup diameter and opacity sets strength. Smudges are separate, undoable raster patches. Long drags are bounded to protect tablet memory.
+
+0.4 reads earlier projects. Use 0.4 or later for drawings containing layer masks. Export a backup before upgrading.
+
 ## Quick tools, color and shapes
 
 - Tap the S Pen side button while hovering to open a tool wheel at the tip. You can also hold the tip still for half a second, tap the circular toolbar button, or press Q. The center opens the color wheel. Tap outside to dismiss.

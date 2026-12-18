@@ -25,6 +25,12 @@
         ><button id="redo" title="Redo (Ctrl Shift Z)" data-i="redo"></button>
       </div>
       <div class="end">
+        <button
+          id="theme"
+          title="Appearance"
+          aria-label="Appearance"
+          data-i="moon"
+        ></button>
         <button id="quick" title="Quick tools (Q)" data-i="quick"></button>
         <button id="grid" title="Grid and snapping" data-i="grid"></button
         ><button id="focus" title="Hide panels (Tab)" data-i="expand"></button
@@ -59,8 +65,15 @@
       <aside>
         <section class="card" id="brushes">
           <div class="heading">
-            <strong id="brushTitle">Brush</strong
-            ><button id="tune" title="Brush settings" data-i="tune"></button>
+            <strong id="brushTitle">Brush</strong>
+            <div class="smallActions">
+              <button
+                id="editBrush"
+                title="Brush studio"
+                data-i="paint"
+              ></button
+              ><button id="tune" title="Brush settings" data-i="tune"></button>
+            </div>
           </div>
           <button id="preset">
             <canvas id="swatch" width="144" height="56"></canvas
@@ -104,8 +117,11 @@
         </section>
         <section class="card" id="stack">
           <div class="heading">
-            <strong>Layers</strong
-            ><button data-i="plus" title="Add layer" id="add"></button>
+            <strong>Layers</strong>
+            <div class="smallActions">
+              <button id="mask" title="Layer mask" data-i="mask"></button
+              ><button data-i="plus" title="Add layer" id="add"></button>
+            </div>
           </div>
           <div id="layers"></div>
         </section>
@@ -140,6 +156,59 @@
           <div id="fields"></div>
           <button id="confirm" value="ok">Done</button>
         </form>
+      </dialog>
+      <dialog id="brushStudio">
+        <div class="heading">
+          <strong>Brush studio</strong
+          ><button id="closeBrush" data-i="close" title="Close"></button>
+        </div>
+        <div class="brushLayout">
+          <div class="library">
+            <div class="subhead">Brushes</div>
+            <div id="brushList"></div>
+          </div>
+          <div class="brushFields">
+            <canvas
+              id="dabPreview"
+              width="600"
+              height="176"
+              aria-label="Pressure stroke preview"
+            ></canvas>
+            <label
+              >Texture<select id="texture">
+                <option value="none">Smooth</option>
+                <option value="paper">Paper</option>
+                <option value="canvas">Canvas</option>
+                <option value="noise">Grain</option>
+                <option value="dots">Halftone</option>
+                <option value="wash">Wash</option>
+              </select></label
+            >
+            <div id="brushControls"></div>
+            <div class="brushChecks">
+              <label
+                ><input type="checkbox" id="sizePressure" />Pressure size</label
+              ><label
+                ><input type="checkbox" id="flowPressure" />Pressure
+                opacity</label
+              >
+            </div>
+          </div>
+        </div>
+        <div class="studioFooter">
+          <button
+            id="forgetBrush"
+            data-i="trash"
+            title="Delete saved preset"
+          ></button
+          ><input
+            id="presetName"
+            placeholder="Preset name"
+            maxlength="30"
+            aria-label="New preset name"
+          /><button id="saveBrush">Save copy</button
+          ><button class="primary" id="useBrush">Use brush</button>
+        </div>
       </dialog>
       <dialog id="colors">
         <div class="heading">
@@ -297,6 +366,7 @@
     <script src="iro.js"></script>
     <script src="studio.js"></script>
     <script src="shapes.js"></script>
+    <script src="painting.js"></script>
     <script src="pen.js"></script>
     <script src="app.js"></script>
   </body>

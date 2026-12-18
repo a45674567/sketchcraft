@@ -103,6 +103,7 @@ function viewportPacket(visible) {
     ],
     board: [doc.width, doc.height],
     paper: doc.paper,
+    dark,
     grain: !!doc.grain,
     layers: [],
     add: [],
@@ -112,11 +113,18 @@ function viewportPacket(visible) {
   m[5] = cy - (m[1] * doc.width + m[3] * doc.height) / 2;
   const sent = new Set();
   for (const l of doc.layers) {
-    const ids = [];
-    packet.layers.push({ ids, opacity: l.opacity, blend: l.blend || "normal" });
+    const ids = [],
+      mask = [];
+    packet.layers.push({
+      ids,
+      mask,
+      opacity: l.opacity,
+      blend: l.blend || "normal",
+    });
     if (l.off) continue;
     for (const o of l.items) {
       if (!visible.has(o) && o !== selected) continue;
+      if (l.maskOff && isMask(o.kind)) continue;
       if (!gpu.ids.has(o)) gpu.ids.set(o, gpu.next++);
       const id = gpu.ids.get(o);
       if (!gpu.resident.has(id)) {
@@ -142,7 +150,7 @@ function viewportPacket(visible) {
           gesture.next.y - (o.y || 0),
         ];
       }
-      ids.push(id);
+      (isMask(o.kind) ? mask : ids).push(id);
       sent.add(id);
     }
   }

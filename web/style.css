@@ -1008,3 +1008,341 @@ dialog {
     padding: 14px;
   }
 }
+
+:root {
+  --muted: #5e6e6c;
+  --field: #f4f6f5;
+  --accent: #12695e;
+  --surface: #fff;
+}
+:root.dark {
+  color-scheme: dark;
+  --ink: #edf1f4;
+  --line: #383f46;
+  --teal: #65d7bf;
+  --mint: #18483f;
+  --surface: #22272c;
+  --field: #191e23;
+  --muted: #aab8c1;
+  --accent: #167463;
+}
+.dark:not(.native-view),
+.dark:not(.native-view) body {
+  background: #15191d;
+}
+.dark header,
+.dark .card,
+.dark dialog,
+.dark .edge,
+.dark .ring,
+.dark #loupe {
+  background: var(--surface);
+  border-color: var(--line);
+}
+.dark .card,
+.dark dialog,
+.dark .ring {
+  box-shadow:
+    0 4px 19px #0004,
+    0 1px 3px #0002;
+}
+.dark button:hover,
+.dark .layer:hover {
+  background-color: #343d44;
+}
+.dark #preset,
+.dark input:not([type="checkbox"], [type="range"]),
+.dark #penSettings select,
+.dark #snapSettings select,
+.dark #snapSettings input:not([type="checkbox"]),
+.dark #brushStudio select {
+  background: var(--field);
+  border-color: #3d464e;
+  color: var(--ink);
+}
+.dark button.on,
+.dark .layer.active {
+  background: var(--mint);
+  color: var(--teal);
+}
+.dark #export,
+.dark #confirm,
+.dark .primary,
+.dark #penSettings [value="apply"],
+.dark nav button.on,
+.dark .ring button.active,
+.dark .ring button:active {
+  background: var(--accent);
+  color: white;
+}
+.dark #export:hover,
+.dark .primary:hover,
+.dark #confirm:hover {
+  background: #188573;
+}
+.dark #status,
+.dark .heading button,
+.dark .layer button,
+.dark .edge,
+.dark .values label,
+.dark #snapSettings label,
+.dark #snapSettings p,
+.dark output {
+  color: var(--muted);
+}
+.dark .heading button.on {
+  color: var(--teal);
+}
+.dark .layer canvas {
+  background: repeating-conic-gradient(#444c52 0% 25%, #32383e 0% 50%) 0 0/10px
+    10px;
+}
+.dark .ring:before {
+  background: var(--field);
+  border-color: var(--line);
+}
+.dark .ring button,
+.dark #loupe output {
+  color: var(--ink);
+}
+.dark #palette button,
+.dark #recent button {
+  border: 1px solid #fff3;
+}
+.dark #color,
+.dark #color:after,
+.dark .ring .hub {
+  border-color: #454e56;
+}
+.dark #color {
+  box-shadow: 0 0 0 1px #6b757d;
+}
+.dark input[type="range"] {
+  background: linear-gradient(
+      to right,
+      var(--teal) var(--at),
+      #485059 var(--at)
+    )
+    no-repeat center/100% 4px;
+}
+.dark dialog::backdrop {
+  background: #06080b99;
+}
+.dark #toast {
+  background: #e0efeb;
+  color: #122922;
+}
+.dark .compare {
+  border-color: #48535d;
+}
+.smallActions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.smallActions button {
+  margin-left: 2px;
+}
+.layer.masked span:after {
+  content: "Mask";
+  margin-left: 6px;
+  font-size: 10px;
+  color: var(--teal);
+  font-weight: 600;
+}
+.layer.masked.disabledMask span:after {
+  content: "Off";
+  color: var(--muted);
+}
+#brushStudio {
+  width: 616px;
+}
+.brushLayout {
+  display: grid;
+  grid-template-columns: 182px 1fr;
+  gap: 20px;
+  margin: 20px 0;
+}
+.library {
+  border-right: 1px solid var(--line);
+  padding-right: 14px;
+}
+.subhead {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 2px 0 10px 8px;
+}
+#brushList {
+  overflow: auto;
+  max-height: 400px;
+  scrollbar-width: thin;
+}
+#brushList button {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 8px;
+  margin-bottom: 3px;
+  font-size: 13px;
+  height: 44px;
+}
+#brushList button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#brushList canvas {
+  width: 48px;
+  height: 30px;
+  flex: none;
+}
+#dabPreview {
+  display: block;
+  width: 100%;
+  border-radius: 12px;
+  background: var(--field);
+  border: 1px solid var(--line);
+}
+#brushStudio label {
+  display: flex;
+  align-items: center;
+  margin: 10px 0;
+  font-weight: 500;
+  color: var(--muted);
+  font-size: 13px;
+  gap: 12px;
+}
+#brushStudio select {
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  margin-left: auto;
+  width: 60%;
+}
+#brushControls label span {
+  width: 74px;
+}
+#brushControls input {
+  flex: 1;
+  margin: 0;
+  min-width: 50px;
+}
+#brushControls output {
+  width: 42px;
+  text-align: right;
+}
+.brushChecks,
+.studioFooter {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#brushStudio .brushChecks label {
+  font-size: 12px;
+  gap: 4px;
+  margin: 4px 0;
+}
+.brushChecks input {
+  width: 17px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.studioFooter {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.studioFooter input {
+  width: 36%;
+  margin: 0;
+  height: 39px;
+}
+.studioFooter button {
+  height: 39px;
+}
+.studioFooter .primary {
+  min-width: 105px;
+}
+@media (max-width: 650px) {
+  #brushStudio {
+    padding: 16px;
+  }
+  .brushLayout {
+    display: block;
+    margin: 12px 0;
+  }
+  .library {
+    border: none;
+    padding: 0;
+  }
+  .subhead {
+    display: none;
+  }
+  #brushList {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+  #brushList button {
+    flex: 0 0 auto;
+    width: auto;
+    max-width: 170px;
+  }
+  .studioFooter {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .studioFooter input {
+    flex: auto;
+    width: 46%;
+  }
+  #brushStudio .brushChecks label {
+    font-size: 11px;
+  }
+  #brushControls label {
+    margin: 8px 0;
+  }
+}
+#brushControls input[type="range"] {
+  height: 20px;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+}
+#brushControls label {
+  margin: 8px 0;
+}
+#brushControls input:disabled {
+  opacity: 0.35;
+}
+#brushStudio .brushChecks input {
+  margin: 0;
+  height: 17px;
+  padding: 0;
+}
+#brushName {
+  max-width: calc(100% - 102px);
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#swatch {
+  border-radius: 5px;
+  flex-shrink: 0;
+}
+#hex {
+  border-color: var(--line);
+}
+.dark #hex {
+  border-color: #3d464e;
+}
+#brushList button.on {
+  font-weight: 600;
+}
+
+@media (max-width: 540px) {
+  #theme {
+    display: none;
+  }
+}

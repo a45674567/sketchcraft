@@ -55,6 +55,50 @@ const fs = require("node:fs");
       0,
     );
     await run("gpu.resident.clear()");
+    const original = await run("JSON.stringify(doc)");
+    const beforeTheme = await run("inspectColor(525,420)");
+    await run("stopSample()");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.waitForFunction("dark");
+    await click("#theme");
+    await click("#popup button:nth-child(2)");
+    assert.equal(await run("dark"), false);
+    await page.emulateMedia({ colorScheme: "light" });
+    await click("#theme");
+    await click("#popup button:nth-child(3)");
+    await page.waitForTimeout(180);
+    assert.equal(await run("viewportPacket(new Set(indexed)).dark"), true);
+    assert.equal(await run("JSON.stringify(doc)"), original);
+    assert.equal(await run("inspectColor(525,420)"), beforeTheme);
+    await run("stopSample()");
+    await page.screenshot({ path: "build/Dark.png" });
+    await click("#editBrush");
+    await page.waitForTimeout(450);
+    await page.screenshot({ path: "build/BrushStudio.png" });
+    await click('#brushList button[title="Dry canvas"]');
+    await page.fill("#presetName", "Test canvas");
+    await click("#saveBrush");
+    await click("#useBrush");
+    assert.equal(await run("paintBrush.tip.texture"), "canvas");
+    await drag(335, 340, 625, 360);
+    await page.waitForFunction("!committing");
+    assert.equal(
+      await run("validate(doc).layers[active].items.at(-1).tip.texture"),
+      "canvas",
+    );
+    await click("#t-select");
+    await page.mouse.click(474, 350);
+    assert.equal(await run("selected?.kind"), "paint");
+    await click("#editBrush");
+    await click('#brushList button[title="Gouache"]');
+    await click("#useBrush");
+    await page.waitForFunction("selected?.tip?.texture==='paper'", null, {
+      timeout: 4000,
+    });
+    await click("#undo");
+    await click("#undo");
+    assert.equal(await run("JSON.stringify(doc)"), original);
+    await click("#t-ink");
     const camera = await run("[cx,cy,zoom,angle]");
     await click("#leftTab");
     await click("#rightTab");
@@ -227,6 +271,37 @@ const fs = require("node:fs");
       await run("doc.layers[0].items[0]?.tiles?.length>0"),
       await run('$("toast").textContent'),
     );
+    const px = () =>
+      run(
+        '(()=>{const p=world(433,365-stage.getBoundingClientRect().top),c=canvas(1,1).getContext("2d");c.translate(.5-p[0],.5-p[1]);drawLayer(c,doc.layers[0]);return c.getImageData(0,0,1,1).data[3]})()',
+      );
+    assert.ok((await px()) > 200);
+    await click("#mask");
+    await click("#popup button:first-child");
+    await drag(433, 314, 433, 412);
+    assert.equal(await px(), 0);
+    assert.equal(
+      await run(
+        "viewportPacket(new Set(doc.layers[0].items)).layers[0].mask.length",
+      ),
+      1,
+    );
+    await click("#mask");
+    await click("#popup button:nth-child(3)");
+    assert.ok((await px()) > 200);
+    await click("#undo");
+    assert.equal(await px(), 0);
+    await click("#mask");
+    await click("#popup button:nth-child(2)");
+    await drag(420, 365, 446, 365);
+    assert.ok((await px()) > 200);
+    assert.equal(await run("doc.layers[0].items[0].kind"), "paint");
+    await click("#t-smudge");
+    await drag(476, 371, 476, 431);
+    assert.equal(await run("doc.layers[0].items.at(-1).kind"), "image");
+    await click("#undo");
+    assert.equal(await run("doc.layers[0].items.at(-1).kind"), "maskRestore");
+    await click("#redo");
     await click("#t-erase");
     await drag(470, 325, 467, 420);
     await page.waitForFunction("!committing");
@@ -243,6 +318,8 @@ const fs = require("node:fs");
     await page.reload();
     await page.waitForFunction("ready");
     assert.equal(await run("penPrefs.pressure"), "light");
+    assert.equal(await run("dark"), true);
+    assert.equal(await run("savedBrushes[0].name"), "Test canvas");
     assert.equal(await run("snap.step"), 40);
     assert.equal(await run("JSON.stringify(doc)"), model);
     for (let [i, ext] of ["png", "svg", "sketchcraft"].entries()) {

@@ -81,6 +81,23 @@ fn composite() {
     assert_eq!(output[pixels(60, 60)], [0, 0, 255, 255]);
     assert_eq!(output[pixels(90, 60)], [255, 0, 0, 255]);
     assert_eq!(output[pixels(220, 220)], [241, 242, 238, 255]);
+    let mut masked = frame.clone();
+    masked["dark"] = json!(true);
+    masked["layers"][0]["mask"] = json!([4, 5]);
+    masked["add"] = json!([
+      [4,{"kind":"maskHide","transform":[1,0,0,1,0,0],"alpha":1,"color":"#000000","d":"M50 40H76V80H50Z"}],
+      [5,{"kind":"maskRestore","transform":[1,0,0,1,0,0],"alpha":1,"color":"#000000","d":"M64 40H76V80H64Z"}]
+    ]);
+    renderer.render(&view, &masked.to_string()).unwrap();
+    let output = read(&renderer, &target);
+    assert_eq!(output[pixels(220, 220)], [21, 25, 29, 255]);
+    assert_eq!(output[pixels(5, 5)], [255, 255, 255, 255]);
+    assert_eq!(output[pixels(60, 60)], [255, 0, 0, 255]);
+    assert_eq!(output[pixels(68, 60)], [0, 0, 255, 255]);
+    masked["add"] = json!([]);
+    masked["live"] = json!({"layer":0,"kind":"maskRestore","points":[[60,60,1,0,0,0]],"color":"#000000","alpha":1,"width":10,"seed":3,"smoothing":0});
+    renderer.render(&view, &masked.to_string()).unwrap();
+    assert_eq!(read(&renderer, &target)[pixels(60, 60)], [0, 0, 255, 255]);
     frame["add"] = json!([]);
     frame["layers"][0]["opacity"] = json!(0.5);
     frame["camera"][4] = json!(10);

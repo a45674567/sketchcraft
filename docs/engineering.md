@@ -1,4 +1,4 @@
-# Engineering notes · 0.3
+# Engineering notes · 0.4
 
 ## Working implementation
 
@@ -17,6 +17,13 @@ The Rust command enum accepts shape, stroke, index and query operations. Shapes 
 Version 1 projects are ZIP archives with stored manifest.json and document.json entries, CRC checks, bounded dimensions, and embedded PNG data. Stroke points contain x, y, pressure, tilt X, tilt Y and milliseconds. Documents retain both source samples and derived outlines or raster tiles. No external paths are loaded. Unknown versions are refused. SVG export rasterizes layers containing pencil grain or erasures. The sample's decorative paper texture is specific to the canvas and PNG. The current maximum archive payload is 32 MB, with at most 128 layers and 100,000 objects. Reference images are scaled to fit on import.
 
 The Android app replaces a chunked SQLite snapshot in one transaction with WAL and full synchronous mode. Desktop browser recovery uses one IndexedDB transaction. These are full snapshots. Large artworks can stall the UI. Save a separate project before switching drawings.
+
+## Painting and display
+
+- The optional stroke command field `tip` passes pressure size and opacity, flow, spacing, hardness, roundness, angle and texture parameters into PhotoCraft. The editor and saved tiles use the same renderer. Moving pen previews still approximate the final raster stroke. Presets are local to the installation, while the project holds stroke settings and committed PNGs.
+- Mask strokes are ordered vector objects with kinds `maskHide` and `maskRestore`. They share the spatial index with content. Canvas 2D and Vello render them into separate coverage layers and subtract the result before applying layer opacity and blending. Hidden content stays editable. PNG includes the mask and SVG flattens masked layers. Older readers reject these additional object kinds.
+- Smudge picks up and deposits active-layer pigment before masking. It uses a growing CPU buffer capped at two megapixels plus a work limit. During a drag the compatibility canvas previews the composite, then native rendering resumes with a cropped RGBA image mark. A future native implementation should measure and reduce the cost of long drags.
+- Theme preference is local. Android reports the actual night configuration and updates system bar contrast. Vulkan and the browser receive the same workspace shade independently from the artboard paper color.
 
 ## Reuse and remaining risks
 
@@ -37,12 +44,12 @@ The offscreen pixel test and synthetic input tests run on a development machine.
 
 1. Record Android build, WebView version, display refresh rate and battery mode. Upgrade from 0.1 with the same signing key. Verify recovery in airplane mode. Confirm **Vulkan · wgpu** in Brush settings. Compare the same drawing with native rendering off and on. Rotate, enter split screen and background the app during drawing.
 2. Draw slow pressure ramps, tilted pencil shading, dots and fast curves. Check hover alignment, button erasing and picking, palm cancellation, pinch, two-finger undo and three-finger redo. Alternate motion prediction and each pressure curve. Test rapid taps immediately after a raster stroke. Check side-button release in hover, tip-hold fallback and cancellation, then draw and hold each supported shape. Check edge tabs in split screen, and compare the sampling loupe with exported colors. Verify that touch controls still work with a pen.
-3. Pan beyond the paper. Paint across negative tile boundaries. Rotate and zoom. Verify that project reopen keeps off-paper marks while PNG and SVG crop to the artboard.
+3. Switch between device, dark and light themes. Check a custom preset and a masked layer after restart. Compare a smudge over the mask with the exported PNG. Pan beyond the paper. Paint across negative tile boundaries. Rotate and zoom. Verify that project reopen keeps off-paper marks while PNG and SVG crop to the artboard.
 4. Export a project, wait for Saved, force-stop the app and relaunch. Compare against the exported copy. Repeat under storage pressure. Test image import and project opening with the Android file picker.
 5. Capture 30-minute Perfetto traces for a representative 10,000-stroke document. Report p95 frame time, process and GPU memory, thermal throttling and dropped frames. Measure pen-to-display latency separately with high-speed video. Targets are 16.67 ms per frame and under 20 ms latency. A 100,000-box index query is only a spatial test.
 
 ## Next engineering milestones
 
 - Measure the compatibility canvas and native renderer on device. Add an asynchronous operation journal, a memory-aware tile cache and tiled mipmaps before pursuing production document sizes.
-- Implement editable Bézier handles, more brushes, layer masks, color management and interoperable imports. Replace the v1 JSON payload with a versioned migration path if introducing compressed binary objects.
-- Port native input to iPadOS, then tackle technical drawing, animation, optional collaboration and plugins. These features have no implementation in 0.3.
+- Add Bézier handles, portable brush libraries, native smudge previews, color management and interoperable imports. Replace the v1 JSON payload with a versioned migration path if introducing compressed binary objects.
+- Port native input to iPadOS, then tackle technical drawing, animation, optional collaboration and plugins. These features have no implementation in 0.4.

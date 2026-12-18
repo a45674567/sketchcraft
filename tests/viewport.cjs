@@ -10,6 +10,8 @@ const visible = new Set([mark]);
 const ui = vm.createContext({
   window: {},
   ready: true,
+  dark: false,
+  isMask: (k) => k === "maskHide" || k === "maskRestore",
   penPrefs: { gpu: true },
   stage: { getBoundingClientRect: () => ({ top: 64 }) },
   document: {

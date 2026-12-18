@@ -5,7 +5,10 @@ use craft_geom::{shapes, snap, Point, Rect};
 use photocraft_color::PixelFormat;
 use photocraft_geom::TILE_SIZE;
 use photocraft_paint::{
-    brush::BrushSettings, dynamics::smoothing_pull, render::render_stroke, StrokePoint,
+    brush::{BrushSettings, Pattern, PatternStyle, Texture},
+    dynamics::smoothing_pull,
+    render::render_stroke,
+    StrokePoint,
 };
 use photocraft_raster::Surface;
 use rstar::{RTree, RTreeObject, AABB};
@@ -17,6 +20,55 @@ const LIMIT: f64 = 1e12;
 type Sample = [f64; 6]; // x, y, pressure, tiltX, tiltY, time in ms
 type Result<T> = std::result::Result<T, String>;
 
+// Studio settings use the same percent and degree units as the sliders.
+#[derive(Deserialize)]
+struct Tip {
+    hardness: u8,
+    flow: u8,
+    spacing: u8,
+    roundness: u8,
+    angle: i16,
+    texture: Option<PatternStyle>,
+    depth: u8,
+    scale: u16,
+    pressure: bool,
+    transfer: bool,
+}
+impl Tip {
+    fn apply(&self, brush: &mut BrushSettings) -> Result<()> {
+        if self.hardness > 100
+            || self.depth > 100
+            || !(1..=100).contains(&self.flow)
+            || !(5..=150).contains(&self.spacing)
+            || !(10..=100).contains(&self.roundness)
+            || !(-90..=90).contains(&self.angle)
+            || !(25..=300).contains(&self.scale)
+        {
+            return Err("Invalid brush settings".into());
+        }
+        brush.hardness = f32::from(self.hardness) / 100.;
+        brush.flow = f32::from(self.flow) / 100.;
+        brush.spacing = f32::from(self.spacing) / 100.;
+        brush.roundness = f32::from(self.roundness) / 100.;
+        brush.angle = f32::from(self.angle);
+        brush.pressure_size = self.pressure;
+        brush.pressure_opacity = self.transfer;
+        if let Some(style) = self.texture {
+            brush.texture = Texture {
+                enabled: true,
+                pattern: Pattern::Procedural {
+                    style,
+                    size: 128,
+                    seed: 721,
+                },
+                depth: f32::from(self.depth) / 100.,
+                scale: f32::from(self.scale) / 100.,
+                ..Texture::default()
+            };
+        }
+        Ok(())
+    }
+}
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Command {
@@ -38,6 +90,7 @@ enum Command {
         smoothing: f64,
         rgb: [u8; 3],
         seed: u32,
+        tip: Option<Tip>,
     },
 }
 #[derive(Clone)]
@@ -100,6 +153,7 @@ impl Kernel {
                 smoothing,
                 rgb,
                 seed,
+                tip,
             } => {
                 if points.is_empty()
                     || points.len() > 32768
@@ -141,7 +195,15 @@ impl Kernel {
                                 "Brush mark too large. Zoom in or use shorter strokes.".into()
                             );
                         }
-                        paint(&points, bbox, width, rgb, kind == "soft", seed)
+                        paint(
+                            &points,
+                            bbox,
+                            width,
+                            rgb,
+                            kind == "soft",
+                            seed,
+                            tip.as_ref(),
+                        )
                     }
                     "ink" | "pencil" | "marker" => {
                         Ok(json!({"d":outline(&points,width,&kind), "box":bbox}))
@@ -215,6 +277,7 @@ fn paint(
     rgb: [u8; 3],
     soft: bool,
     seed: u32,
+    tip: Option<&Tip>,
 ) -> Result<Value> {
     // Rebase around an aligned origin so PhotoCraft's i32 addresses remain local.
     let z = TILE_SIZE as i64;
@@ -231,7 +294,7 @@ fn paint(
         })
         .collect();
     let [r, g, b] = rgb.map(|v| v as f32 / 255.);
-    let brush = BrushSettings {
+    let mut brush = BrushSettings {
         size: width as f32,
         hardness: if soft { 0.05 } else { 1. },
         color: [r, g, b, 1.],
@@ -239,6 +302,9 @@ fn paint(
         seed: u64::from(seed),
         ..Default::default()
     };
+    if let Some(tip) = tip {
+        tip.apply(&mut brush)?;
+    }
     let mut surface = Surface::new(PixelFormat::RGBA8);
     render_stroke(&mut surface, &brush, &samples, None, false, 1.);
     surface.prune();
