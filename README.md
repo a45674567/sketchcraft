@@ -9,9 +9,10 @@ A local-first infinite sketchbook for ARM64 Android tablets and desktop browsers
 The editor opens with an original layered sample. Choose **Alpine Lake → New drawing** to start fresh. Draw inside or beyond the paper. PNG and SVG exports are cropped to the paper. A SketchCraft project retains the surrounding workspace.
 
 - Use the S Pen or a mouse for ink, pencil, marker, round or soft paint and erasing. The brush menu switches presets. Tap the settings icon to change smoothing or finger drawing.
+- Use F to fill connected pixels inside the artboard. A draws a lasso and lifts a movable raster cutout from the active layer. Both tools limit working regions to eight megapixels.
 - Pan with a finger on Android or hold Space on desktop. Pinch with two fingers to rotate and zoom. Tap with two or three fingers to undo or redo. Press 0 to fit the paper.
 - Select with V, drag to move, use the selection toolbar to scale, duplicate or delete. Change width and color on editable strokes. Pixel paint can be moved and scaled as a mark. Erasing affects the current layer.
-- Add a layer with +. The layer menu controls order, opacity, visibility, locking, duplication and deletion. Import a local reference image from the left toolbar.
+- Add a layer with +. The layer menu controls order, blend mode, opacity, visibility, locking, duplication and deletion. Import a local reference image from the left toolbar.
 - B ink, P pencil, E eraser, R rectangle, O ellipse, L line, I eyedropper, Tab hide panels. Ctrl/Cmd + Z undoes, Shift + Ctrl/Cmd + Z redoes.
 
 **Only the latest working drawing autosaves.** Export a SketchCraft copy before starting another project, changing browsers or uninstalling. Browser storage availability varies for local files. Undo history stays in memory. There is no account, telemetry or network service.
@@ -52,3 +53,16 @@ See [engineering notes and device checklist](docs/engineering.md) for the curren
 ## Licensing
 
 The Rust engine is available under [MIT](LICENSE-MIT) or [Apache-2.0](Apache-2.0). The application, test and build sources are under [MPL-2.0](MPL-2.0). Upstream libraries retain their licenses. Build scripts collect dependency notices into the app. SketchCraft is independent of ArtCraft.
+
+### Command harness
+
+The optional desktop CLI reads one JSON kernel command per line. Each line produces one JSON response. Keep the process open to query a previously supplied index. For example, these commands generate a snapped ellipse and a pressure-sensitive path.
+
+```sh
+cargo run --locked --bin sketchcraft-cli <<'END'
+{"op":"shape","kind":"ellipse","rect":[23,21,291,204],"grid":25}
+{"op":"stroke","kind":"ink","width":8,"smoothing":0.05,"rgb":[20,40,70],"seed":7,"points":[[0,0,0.3,0,0,0],[150,125,0.9,30,0,32]]}
+END
+```
+
+The CLI only runs kernel operations. Full document commands and export are in the interactive application.

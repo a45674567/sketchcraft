@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 export PATH="$JAVA_HOME/bin:$BUILD_TOOLS:$PATH"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
-cargo build --release --locked --target aarch64-linux-android
+cargo build --lib --release --locked --target aarch64-linux-android
 python3 scripts/licenses.py
 mkdir -p build
 dir="$(mktemp -d "$PWD/build/apk.XXXXXX")"

@@ -51,6 +51,8 @@ let palette = [
   "#815644",
 ];
 const names = {
+  fill: "Bucket fill",
+  lasso: "Lasso",
   ink: "Ink pen",
   pencil: "Pencil",
   marker: "Marker",
@@ -67,10 +69,12 @@ const names = {
 const shapes = ["line", "rect", "ellipse"];
 const tools = [
   "select",
+  "lasso",
   "-",
   "ink",
   "pencil",
   "paint",
+  "fill",
   "erase",
   "-",
   "line",
@@ -81,6 +85,8 @@ const tools = [
   "hand",
 ];
 const shortcuts = {
+  f: "fill",
+  a: "lasso",
   v: "select",
   b: "ink",
   p: "pencil",
@@ -178,11 +184,11 @@ function modal(title, items, submit, action = "Done") {
   $("modal").showModal();
   f.querySelector("input")?.focus();
 }
-function save() {
+function save(serialized) {
   let seq = ++saveSeq;
   $("status").textContent = "Saving…";
   try {
-    const s = JSON.stringify(doc);
+    const s = serialized ?? JSON.stringify(doc);
     if (s.length > 32000000) throw Error("Document too large");
     writeStore(s)
       .then(() => {
@@ -204,17 +210,31 @@ function change(next, which = active, pick = null) {
     return toast("Object limit reached");
   if (gesture) return;
   if (next.layers.length > 128) return toast("Layer limit reached");
+  // Reject edits that could not be re-opened by the v1 reader.
+  const payload = JSON.stringify(next);
+  if (payload.length > 32000000 || enc.encode(payload).byteLength > 32000000)
+    return toast("32 MB project limit reached. Edit skipped.");
+  let pixels = 0;
+  for (let l of next.layers)
+    for (let o of l.items)
+      if (o.tiles)
+        for (let t of o.tiles) {
+          const img = bitmap.get(t);
+          pixels += img.width * img.height;
+        }
+  if (pixels > 48000000)
+    return toast("Pixel storage limit reached. Edit skipped.");
   undo.push([doc, active]);
   if (undo.length > 64) undo.shift();
   redo = [];
-  apply(next, which, pick);
+  apply(next, which, pick, payload);
 }
-function apply(next, which, pick = null) {
+function apply(next, which, pick = null, payload) {
   doc = next;
   active = which;
   selected = pick;
   dirtyIndex = true;
-  save();
+  save(payload);
   refresh();
   invalidate();
 }
@@ -418,6 +438,8 @@ function scene(c, visible, preview = false) {
     }
     if (preview && i === active && gesture?.mode === "draw")
       previewStroke(b, gesture);
+    c.globalCompositeOperation =
+      !l.blend || l.blend === "normal" ? "source-over" : l.blend;
     c.globalAlpha = l.opacity;
     c.drawImage(buffer, 0, 0);
   }
@@ -500,6 +522,17 @@ function draw() {
       }
     c.stroke();
   }
+  if (gesture?.mode === "lasso") {
+    const outline = lassoPath(gesture.points);
+    c.save();
+    c.strokeStyle = "white";
+    c.lineWidth = 2 / zoom;
+    c.stroke(outline);
+    c.setLineDash([5 / zoom, 5 / zoom]);
+    c.strokeStyle = "#12695e";
+    c.stroke(outline);
+    c.restore();
+  }
   if (selected) {
     let [x, y, u, v] = box(gesture?.next || selected);
     c.lineWidth = 1.5 / zoom;
@@ -517,6 +550,16 @@ function draw() {
   c.restore();
   $("zoom").textContent = +(zoom * 100).toFixed(1) + "%";
 }
+const pixelProbe = canvas(1, 1).getContext("2d", { willReadFrequently: true });
+function occupied(t, x, y) {
+  const img = bitmap.get(t),
+    u = Math.floor(x - t[0]),
+    v = Math.floor(y - t[1]);
+  if (u < 0 || v < 0 || u >= img.width || v >= img.height) return false;
+  pixelProbe.clearRect(0, 0, 1, 1);
+  pixelProbe.drawImage(img, u, v, 1, 1, 0, 0, 1, 1);
+  return pixelProbe.getImageData(0, 0, 1, 1).data[3] > 0;
+}
 function hit(x, y) {
   for (let i = 0; i < doc.layers.length; i++) {
     const l = doc.layers[i];
@@ -531,7 +574,7 @@ function hit(x, y) {
         y > v + 4 / zoom
       )
         continue;
-      if (o.kind === "erase") continue;
+      if (o.alpha === 0) continue;
       let [s, , , , dx, dy] = objectTransform(o),
         p = (x - dx) / s,
         q = (y - dy) / s;
@@ -539,18 +582,13 @@ function hit(x, y) {
       ctx.resetTransform();
       ctx.lineWidth = (o.width || 0) + 7 / zoom / s;
       let ok = o.tiles
-        ? o.tiles.some(
-            (t) =>
-              p >= t[0] &&
-              q >= t[1] &&
-              p < t[0] + bitmap.get(t).width &&
-              q < t[1] + bitmap.get(t).height,
-          )
+        ? o.tiles.some((t) => occupied(t, p, q))
         : shapes.includes(o.kind)
           ? ctx.isPointInStroke(objectPath(o), p, q)
           : ctx.isPointInPath(objectPath(o), p, q);
       ctx.restore();
-      if (ok) return [i, o];
+      if (ok && o.kind === "erase" && o.alpha === 1) break;
+      if (ok && o.kind !== "erase") return [i, o];
     }
   }
   return [active, null];
@@ -618,7 +656,7 @@ function setTool(t) {
   if (gesture) return;
   tool = t;
   selected = null;
-  if (!["hand", "select", "picker"].includes(t)) lastBrush = t;
+  if (!["hand", "select", "picker", "lasso", "fill"].includes(t)) lastBrush = t;
   stage.style.cursor =
     t === "hand" ? "grab" : t === "select" ? "default" : "crosshair";
   refresh();
@@ -630,14 +668,17 @@ function pickColor(hex) {
   syncBrush();
 }
 function syncBrush() {
-  const t = selected?.kind || lastBrush;
+  const t =
+    selected?.kind || (["fill", "lasso"].includes(tool) ? tool : lastBrush);
   $("brushTitle").textContent = selected
     ? "Selection"
     : shapes.includes(t)
       ? "Shape"
       : "Brush";
   $("brushName").textContent = names[t] || "Artwork";
-  $("size").disabled = !!selected && (!selected.points || !!selected.tiles);
+  $("size").disabled =
+    ["fill", "lasso"].includes(tool) ||
+    (!!selected && (!selected.points || !!selected.tiles));
   $("size").value = size;
   $("alpha").value = Math.round(alpha * 100);
   $("sizeLabel").textContent = size + " px";
@@ -679,6 +720,7 @@ function refresh() {
       e.id === "t-" + ({ marker: "ink", soft: "paint" }[tool] || tool),
     );
   syncBrush();
+  const scroll = $("layers").scrollTop;
   $("layers").replaceChildren();
   doc.layers.forEach((l, i) => {
     let row = document.createElement("div");
@@ -708,6 +750,7 @@ function refresh() {
     };
     $("layers").append(row);
   });
+  $("layers").scrollTop = scroll;
 }
 function layerMenu(i, at) {
   let l = doc.layers[i],
@@ -731,6 +774,19 @@ function layerMenu(i, at) {
           ],
           (name, a) =>
             layerChange({ name: name || l.name, opacity: a / 100 }, i),
+        ),
+    ],
+    [
+      "layers",
+      "Blend: " + (l.blend || "normal"),
+      () =>
+        pop(
+          at,
+          blendModes.map((mode) => [
+            mode === (l.blend || "normal") ? "check" : "layers",
+            mode[0].toUpperCase() + mode.slice(1),
+            () => layerChange({ blend: mode }, i),
+          ]),
         ),
     ],
     [
@@ -809,7 +865,10 @@ function pointer(e) {
       gesture = null;
     }
     contacts.set(id, e);
-    if (type === "touch" && contacts.size >= 2) {
+    if (
+      type === "touch" &&
+      [...contacts.values()].filter((p) => p.type === "touch").length >= 2
+    ) {
       let p = pair();
       if (gesture?.mode === "pinch") {
         gesture.fingers = contacts.size;
@@ -854,6 +913,10 @@ function pointer(e) {
       );
       setTool(lastBrush);
     } else if (writable()) {
+      if (mode === "lasso" || mode === "fill") {
+        gesture = { ...base, mode, points: [down] };
+        return;
+      }
       gesture = {
         ...base,
         mode: "draw",
@@ -884,7 +947,9 @@ function pointer(e) {
           if (!g.moved && performance.now() - g.start < 330)
             historyStep(g.fingers === 2);
         }
-      } else if (contacts.size >= 2) {
+      } else if (
+        [...contacts.values()].filter((p) => p.type === "touch").length >= 2
+      ) {
         const p = pair();
         if (Math.abs(p.d - g.p.d) + Math.hypot(p.x - g.p.x, p.y - g.p.y) > 5)
           g.moved = true;
@@ -906,6 +971,16 @@ function pointer(e) {
           x: (selected.x || 0) + p[0] - g.down[0],
           y: (selected.y || 0) + p[1] - g.down[1],
         };
+    }
+    if (g.mode === "lasso" || g.mode === "fill") {
+      if (g.mode === "lasso") g.points.push(world(x, y));
+      if (phase === "up") {
+        gesture = null;
+        invalidate();
+        if (g.mode === "lasso") lift(g.points);
+        else bucket(g.down);
+      } else if (g.mode === "lasso") invalidate();
+      return;
     }
     if (g.mode === "draw") {
       const pts = g.stroke.points,
@@ -1012,7 +1087,12 @@ function svg() {
     '"/>';
   for (let l of doc.layers.slice().reverse()) {
     if (l.off) continue;
-    s += '<g opacity="' + l.opacity + '">';
+    s +=
+      '<g style="mix-blend-mode:' +
+      (l.blend || "normal") +
+      '" opacity="' +
+      l.opacity +
+      '">';
     if (l.items.some((o) => o.kind === "erase" || o.kind === "pencil")) {
       let temp = canvas(w, h),
         c = temp.getContext("2d");
@@ -1212,7 +1292,7 @@ function help() {
     "SketchCraft",
     [
       "Draw on or beyond the paper. Use the hand or hold Space to pan. Pinch to zoom and rotate. Tap with two or three fingers for undo or redo.",
-      "V selects objects. Drag to move, use + / − to scale, or choose a new color or width. B ink · P pencil · E erase · I eyedropper · 0 fit · Tab hide panels.",
+      "A lifts pixels with the lasso. F fills a connected area on the active layer. V selects objects. Drag to move, use + / − to scale, or choose a new color or width. B ink · P pencil · E erase · I eyedropper · 0 fit · Tab hide panels.",
       "The latest drawing saves locally. Export a .sketchcraft copy before switching projects. PNG and SVG use the paper bounds.",
       "Engine 0.1 · PhotoCraft, Craft Geometry and Rust dependencies.",
     ],

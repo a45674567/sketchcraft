@@ -52,6 +52,16 @@ const fs = require("node:fs");
       `window.penBatch([{id:-4,phase:'down',type:'pen',x:390,y:345,pressure:.3,tx:10},{id:-4,phase:'cancel',type:'pen',x:390,y:345}])`,
     );
     assert.equal(await run("doc.layers[0].items.length"), 0);
+    await click("#t-pencil");
+    await run(
+      `window.penBatch([{id:-4,phase:'down',type:'pen',x:390,y:345,pressure:.3,tx:10},{id:-4,phase:'move',type:'pen',x:470,y:390,pressure:.8,ty:35},{id:-4,phase:'up',type:'pen',x:470,y:390}])`,
+    );
+    assert.equal(
+      await run("validate(doc).layers[0].items[0].points[1][4]"),
+      35,
+    );
+    await click("#undo");
+    await click("#t-ink");
     await drag(300, 330, 540, 400);
     assert.equal(await run("doc.layers[0].items.length"), 1);
     await click("#undo");
@@ -65,7 +75,26 @@ const fs = require("node:fs");
     await click("#t-ellipse");
     await drag(300, 270, 600, 518);
     assert.equal(await run("doc.layers[0].items.at(-1).kind"), "ellipse");
+    await click("#t-fill");
+    await page.mouse.click(480, 409);
+    assert.equal(await run("doc.layers[0].items.at(-1).kind"), "image");
+    assert.ok(await run("doc.layers[0].items.at(-1).box[2]<doc.width"));
+    await click("#t-lasso");
+    await page.mouse.move(428, 371);
+    await page.mouse.down();
+    await page.mouse.move(520, 371, { steps: 6 });
+    await page.mouse.move(520, 433, { steps: 6 });
+    await page.mouse.move(428, 433, { steps: 6 });
+    await page.mouse.up();
+    assert.equal(await run("selected?.kind"), "image");
+    assert.equal(await run("doc.layers[0].items.at(-2).kind"), "erase");
+    await drag(475, 396, 632, 422);
+    assert.ok(await run("selected.x>0"));
     await click("#add");
+    await click("#layers .layer:first-child button:last-child");
+    await click("#popup button:nth-child(2)");
+    await click("#popup button:nth-child(2)");
+    assert.equal(await run("doc.layers[0].blend"), "multiply");
     await click("#t-paint");
     await drag(350, 352, 580, 387);
     await page.waitForFunction("!committing", {}, { timeout: 4000 });
@@ -80,6 +109,12 @@ const fs = require("node:fs");
       'document.getElementById("status").textContent==="Saved"',
     );
     const model = await run("JSON.stringify(doc)");
+    await run(`(()=>{const img={width:1024,height:1024},t=[0,0,""]
+      bitmap.set(t,img)
+      change({...doc,layers:[{...doc.layers[0],items:[{tiles:Array(48).fill(t)}]}]})
+    })()`);
+    assert.equal(await run("JSON.stringify(doc)"), model);
+
     await page.reload();
     await page.waitForFunction("ready");
     assert.equal(await run("JSON.stringify(doc)"), model);
@@ -110,7 +145,7 @@ const fs = require("node:fs");
     await page.screenshot({ path: "build/portrait.png" });
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: drawing, select, move, recolor, layers, shapes, raster, erase, undo, redo, recovery, PNG, SVG, project round-trip",
+      "PASS: drawing, select, move, recolor, layers, shapes, fill, lasso, raster, erase, undo, redo, recovery, PNG, SVG, project round-trip",
     );
   } finally {
     await browser.close();

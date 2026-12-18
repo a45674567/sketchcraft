@@ -1,6 +1,16 @@
 const enc = new TextEncoder(),
   dec = new TextDecoder(),
   native = window.Studio;
+const blendModes = [
+  "normal",
+  "multiply",
+  "screen",
+  "overlay",
+  "darken",
+  "lighten",
+  "soft-light",
+  "difference",
+];
 let bridge;
 async function startEngine() {
   if (native) bridge = (text) => native.command(text);
@@ -167,7 +177,8 @@ function validate(d) {
       Array.isArray(l.items) &&
         typeof l.name === "string" &&
         l.name.length <= 100 &&
-        range(l.opacity, 0, 1),
+        range(l.opacity, 0, 1) &&
+        blendModes.includes(l.blend ?? "normal"),
     );
     for (const o of l.items) {
       check(

@@ -32,5 +32,5 @@ The upstream bootstrap adjusts dependency manifests to select the library subset
 ## Next engineering milestones
 
 - Compare the CPU/WebView baseline against Vello and wgpu on device. Add an asynchronous operation journal, cache eviction and tiled mipmaps before pursuing production document sizes.
-- Implement lasso, bounded fill, editable Bézier handles, more brushes, layer masks, color management and interoperable imports. Replace the v1 JSON payload with a versioned migration path if introducing compressed binary objects.
+- Implement editable Bézier handles, more brushes, layer masks, color management and interoperable imports. Replace the v1 JSON payload with a versioned migration path if introducing compressed binary objects.
 - Port native input to iPadOS, then tackle technical drawing, animation, optional collaboration and plugins. These features have no implementation in 0.1.
