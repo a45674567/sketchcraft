@@ -89,6 +89,18 @@ fn composite() {
     let output = read(&renderer, &target);
     assert_eq!(output[pixels(55, 30)], [0, 255, 0, 255]);
     assert!((125..=130).contains(&output[pixels(70, 60)][2]));
+    let mut delta = frame.clone();
+    delta["live"]["offset"] = json!(2);
+    delta["live"]["points"] = json!([]);
+    delta["live"]["prediction"] = json!([130, 30, 1, 0, 0, 2]);
+    renderer.render(&view, &delta.to_string()).unwrap();
+    assert_eq!(read(&renderer, &target)[pixels(120, 30)], [0, 255, 0, 255]);
+    delta["live"]["prediction"] = json!(null);
+    delta["live"]["points"] = json!([[80, 100, 1, 0, 0, 3]]);
+    renderer.render(&view, &delta.to_string()).unwrap();
+    let output = read(&renderer, &target);
+    assert_eq!(output[pixels(120, 30)], [255, 0, 0, 255]);
+    assert_eq!(output[pixels(90, 90)], [0, 255, 0, 255]);
     frame["live"]["kind"] = json!("pencil");
     renderer.render(&view, &frame.to_string()).unwrap();
     let output = read(&renderer, &target);

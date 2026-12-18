@@ -80,6 +80,10 @@ public final class Studio extends Activity {
                 pen.touch(e);
                 return super.onTouchEvent(e);
             }
+            @Override public boolean onGenericMotionEvent(MotionEvent e){
+                if(pen.button(e))return true;
+                return super.onGenericMotionEvent(e);
+            }
             @Override public boolean onHoverEvent(MotionEvent e){
                 pen.hover(e);
                 return super.onHoverEvent(e);

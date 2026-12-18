@@ -17,6 +17,14 @@ The editor opens with an original layered sample. Choose **Alpine Lake → New d
 
 **Only the latest working drawing autosaves.** Export a SketchCraft copy before starting another project, changing browsers or uninstalling. Browser storage availability varies for local files. Undo history stays in memory. There is no account, telemetry or network service.
 
+## Quick tools, color and shapes
+
+- Tap the S Pen side button while hovering to open a tool wheel at the tip. You can also hold the tip still for half a second, tap the circular toolbar button, or press Q. The center opens the color wheel. Tap outside to dismiss.
+- Tap the active color or press C to adjust hue, saturation and brightness or enter RGB and hex values. Compare the new color with the original, save swatches, or use the eyedropper. Drag on the drawing and lift to sample the pixel in the magnifier. Recent colors and saved swatches stay on this installation.
+- Use the small arrows on either edge to tuck away tools or layers individually. The expand button or Tab hides both. These controls preserve the current canvas position, rotation and zoom.
+- Draw a roughly straight line, axis-aligned rectangle or ellipse with ink, pencil or marker. Pause at the end until it straightens. Lift to commit or move the tip more than 12 screen pixels to resume freehand. A short tap still makes a dot.
+- Open the grid button for **Shapes & snapping**. Adjust the hold delay or disable recognition, set the grid and spacing, snap to nearby shape points, straighten near-squares and circles, or lock lines to angle increments. The angle constraint takes priority if the endpoint cannot land on a grid intersection.
+
 ## Galaxy Tab S11 and S Pen
 
 Open **Brush settings → S Pen & renderer** to check the active renderer. **Vulkan · wgpu** means the native renderer has presented a frame. If initialization or drawing fails, the compatibility canvas takes over. Turn off native rendering here to compare the two paths.
@@ -59,6 +67,7 @@ With Playwright installed and Chromium available, run `node tests/editor.cjs` ag
 Run the Android bridge state tests with Node. On a Vulkan host, run the pixel tests separately. After the editor test, you can also replay its Alpine Lake frame at 2560 × 1600 into `build/gpu.png`.
 
 ```sh
+node tests/shapes.cjs
 node tests/viewport.cjs
 cargo test --locked --test gpu -- --ignored --nocapture
 SKETCHCRAFT_FRAME=build/viewport.json cargo test --locked --test gpu -- --ignored --nocapture
@@ -68,7 +77,7 @@ See [engineering notes and device checklist](docs/engineering.md) for the curren
 
 ## Licensing
 
-The Rust engine is available under [MIT](LICENSE-MIT) or [Apache-2.0](Apache-2.0). The application, test and build sources are under [MPL-2.0](MPL-2.0). Upstream libraries retain their licenses. Build scripts collect dependency notices into the app. SketchCraft is independent of ArtCraft.
+The Rust engine is available under [MIT](LICENSE-MIT) or [Apache-2.0](Apache-2.0). The application, test and build sources are under [MPL-2.0](MPL-2.0). Upstream libraries retain their licenses. Build scripts collect dependency notices into the app. The offline color wheel uses the unmodified [iro.js 5.5.2](https://github.com/jaames/iro.js) distribution under MPL-2.0 with [dependency notices](docs/iro-notices.txt). SketchCraft is independent of ArtCraft.
 
 ### Command harness
 

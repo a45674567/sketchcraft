@@ -2,6 +2,8 @@ const penPrefs = {
   pressure: "linear",
   button: "erase",
   hover: true,
+  radial: true,
+  hold: true,
   guard: true,
   prediction: true,
   gpu: true,
@@ -68,14 +70,27 @@ function penSettings() {
   };
   dialog.showModal();
 }
+let hoverSide = false,
+  menuTime = -Infinity;
 function penHover(e, over) {
   const cursor = $("cursor");
   cursor.style.display = "none";
   if (!over || e.phase === "leave") {
     hoverUntil = 0;
+    hoverSide = false;
     return;
   }
-  hoverUntil = performance.now() + 180;
+  const now = performance.now(),
+    y = e.y - stage.getBoundingClientRect().top;
+  lastHover = { x: e.x, y, at: now };
+  hoverUntil = now + 180;
+  const released = e.phase === "button" || (hoverSide && e.side === false);
+  hoverSide = e.phase !== "button" && !!e.side;
+  if (released && penPrefs.radial && now - menuTime > 350) {
+    menuTime = now;
+    quickTools(e.x, y);
+    return;
+  }
   if (
     !penPrefs.hover ||
     gesture ||
@@ -97,6 +112,7 @@ function drainPen() {
 }
 window.cancelPen = () => {
   queuedPen.length = 0;
+  hoverSide = false;
   if (contactPen !== null)
     pointer({ phase: "cancel", id: contactPen, type: "pen" });
   contactPen = null;
@@ -114,7 +130,7 @@ window.penBatch = (events) => {
     }
     e.x /= devicePixelRatio;
     e.y /= devicePixelRatio;
-    if (e.phase === "hover" || e.phase === "leave") {
+    if (e.phase === "hover" || e.phase === "leave" || e.phase === "button") {
       penHover(e, document.elementFromPoint(e.x, e.y) === stage);
       continue;
     }
@@ -140,7 +156,7 @@ window.penBatch = (events) => {
           Math.hypot(p[0] - last[0], p[1] - last[1]) * zoom <= 60
         ) {
           gesture.predicted = p;
-          invalidate();
+          inkChanged();
         }
       }
       continue;
@@ -156,4 +172,5 @@ window.penBatch = (events) => {
       hoverUntil = performance.now() + 100;
     }
   }
+  flushInk();
 };

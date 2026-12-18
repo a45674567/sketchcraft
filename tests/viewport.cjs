@@ -80,6 +80,31 @@ status(4, "ready");
 draw();
 assert.equal(sent.at(-1)[1].add.length, 1);
 status(4, "presented");
+ui.shapes = ["line", "rect", "ellipse"];
+ui.pending = false;
+ui.dirtyIndex = false;
+ui.active = 0;
+ui.gesture = {
+  type: "pen",
+  mode: "draw",
+  stroke: { kind: "ink", points: [[1, 1, 1, 0, 0, 0]] },
+};
+ui.inkChanged();
+ui.flushInk();
+assert.equal(sent.at(-1)[1].live.offset, 0);
+const before = sent.length;
+ui.gesture.stroke.points.push([2, 2, 1, 0, 0, 5]);
+ui.inkChanged();
+ui.flushInk();
+ui.gesture.predicted = [3, 3, 1, 0, 0, 10];
+ui.penPrefs.prediction = true;
+assert.equal(sent.length, before);
+status(4, "presented");
+assert.equal(sent.length, before + 1);
+assert.equal(sent.at(-1)[1].live.offset, 1);
+assert.equal(sent.at(-1)[1].live.points.length, 1);
+assert.equal(sent.at(-1)[1].live.prediction[0], 3);
+status(4, "presented");
 ui.startViewport(false);
 assert.equal(draw(), false);
 assert.ok(!classes.has("native-view"));

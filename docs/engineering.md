@@ -1,4 +1,4 @@
-# Engineering notes · 0.2
+# Engineering notes · 0.3
 
 ## Working implementation
 
@@ -7,6 +7,10 @@ Android places a transparent WebView over a TextureView. A dedicated render thre
 Only one frame can be outstanding. Changes during that interval trigger a fresh frame on acknowledgement. Surface generations discard stale callbacks and reset residency. Canvas 2D draws until the first presentation and takes over on failure. It also handles exports, thumbnails, color sampling, fill and lasso capture. The WebView draws the grid and selection overlays. Live raster brush previews approximate the final PhotoCraft stamps. The browser version uses Canvas 2D and WebAssembly.
 
 The Android input adapter requests unbuffered dispatch, tracks stylus IDs and sends historical MotionEvent samples, device-normalized pressure, tilt, orientation and button state. The editor ignores new touch contacts near the pen when the guard is active. Android cancellation and focus loss clear unfinished gestures. On supported Android 14+ devices, MotionPredictor targets an 8 ms lookahead. The editor limits estimated tails to 32 ms and 60 CSS pixels and excludes them from committed marks. A bounded input queue preserves rapid strokes while raster images decode.
+
+On an unchanged native viewport, pen batches can submit directly without waiting for a browser animation frame or repeating the spatial query. Each batch sends only points since the most recent acknowledged stroke offset. Rust retains the raw prefix separately from predicted points. A busy renderer coalesces pending updates. When the camera or document changes, the editor redraws through the normal frame path. The bridge still serializes layer IDs and the renderer rebuilds the live geometry. The timing improvement needs hardware measurement.
+
+Shape recognition tests straightness against the chord, then compares approximately closed strokes with normalized box and ellipse boundaries using 64 evenly spaced samples and a winding check. The recognized mark uses the existing two-point shape format. No project migration is required.
 
 The Rust command enum accepts shape, stroke, index and query operations. Shapes use Craft Geometry and Kurbo. Ink, pencil and marker use pressure-scaled outlines. Pencil adds tilt and repeatable grain. Raster stamps are rendered by PhotoCraft on an aligned, locally rebased surface and stored as sparse 256 × 256 PNG tiles per mark. Eraser masks use destination-out composition. R-tree queries cull offscreen objects. The UI owns document ordering and history. A live stroke only enters history when finished. History is limited to 64 steps.
 
@@ -18,6 +22,7 @@ The Android app replaces a chunked SQLite snapshot in one transaction with WAL a
 
 | Upstream | Decision |
 |---|---|
+| [iro.js](https://github.com/jaames/iro.js) | Bundled the unmodified dist/iro.min.js from @jaames/iro 5.5.2 as web/iro.js, with MPL-2.0 and Preact notices. |
 | [wgpu](https://github.com/gfx-rs/wgpu) and [Vello](https://github.com/linebender/vello) | wgpu 30.0.2 and vello_gpu 0.5.0 render paths, layers, images and live strokes on Vulkan. |
 | [PhotoCraft](https://github.com/storytold/photocraft/tree/2f52ef31641dea54bc5f570e4d40e70db5f8d977/crates) | Built paint, raster, color and geom. Use the CPU rasterizer and smoothing response. |
 | [Craft Libraries](https://github.com/storytold/craft-libs/tree/639396c95ef94f4be56189eb83262a4ae8f3b884/crates) | Built geom, cms, tracked and ui-macros at the revision referenced by PhotoCraft. |
@@ -31,7 +36,7 @@ The upstream bootstrap adjusts dependency manifests to select the library subset
 The offscreen pixel test and synthetic input tests run on a development machine. The following checks still require a physical tablet.
 
 1. Record Android build, WebView version, display refresh rate and battery mode. Upgrade from 0.1 with the same signing key. Verify recovery in airplane mode. Confirm **Vulkan · wgpu** in Brush settings. Compare the same drawing with native rendering off and on. Rotate, enter split screen and background the app during drawing.
-2. Draw slow pressure ramps, tilted pencil shading, dots and fast curves. Check hover alignment, button erasing and picking, palm cancellation, pinch, two-finger undo and three-finger redo. Alternate motion prediction and each pressure curve. Test rapid taps immediately after a raster stroke. Verify that touch controls still work with a pen.
+2. Draw slow pressure ramps, tilted pencil shading, dots and fast curves. Check hover alignment, button erasing and picking, palm cancellation, pinch, two-finger undo and three-finger redo. Alternate motion prediction and each pressure curve. Test rapid taps immediately after a raster stroke. Check side-button release in hover, tip-hold fallback and cancellation, then draw and hold each supported shape. Check edge tabs in split screen, and compare the sampling loupe with exported colors. Verify that touch controls still work with a pen.
 3. Pan beyond the paper. Paint across negative tile boundaries. Rotate and zoom. Verify that project reopen keeps off-paper marks while PNG and SVG crop to the artboard.
 4. Export a project, wait for Saved, force-stop the app and relaunch. Compare against the exported copy. Repeat under storage pressure. Test image import and project opening with the Android file picker.
 5. Capture 30-minute Perfetto traces for a representative 10,000-stroke document. Report p95 frame time, process and GPU memory, thermal throttling and dropped frames. Measure pen-to-display latency separately with high-speed video. Targets are 16.67 ms per frame and under 20 ms latency. A 100,000-box index query is only a spatial test.
@@ -40,4 +45,4 @@ The offscreen pixel test and synthetic input tests run on a development machine.
 
 - Measure the compatibility canvas and native renderer on device. Add an asynchronous operation journal, a memory-aware tile cache and tiled mipmaps before pursuing production document sizes.
 - Implement editable Bézier handles, more brushes, layer masks, color management and interoperable imports. Replace the v1 JSON payload with a versioned migration path if introducing compressed binary objects.
-- Port native input to iPadOS, then tackle technical drawing, animation, optional collaboration and plugins. These features have no implementation in 0.2.
+- Port native input to iPadOS, then tackle technical drawing, animation, optional collaboration and plugins. These features have no implementation in 0.3.

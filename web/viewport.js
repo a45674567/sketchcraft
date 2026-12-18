@@ -12,6 +12,10 @@ const gpu = {
   sent: null,
   ids: new WeakMap(),
   next: 1,
+  base: null,
+  inkWaiting: false,
+  ack: null,
+  sending: null,
 };
 function startViewport(on) {
   if (!native?.enableGpu) return;
@@ -20,6 +24,8 @@ function startViewport(on) {
   gpu.retries = 0;
   gpu.busy = gpu.active = gpu.dirty = false;
   gpu.resident.clear();
+  gpu.base = gpu.ack = gpu.sending = null;
+  gpu.inkWaiting = false;
   document.documentElement.classList.remove("native-view");
   if (on)
     gpu.timer = setTimeout(() => window.gpuStatus(gpu.epoch, "failed"), 10000);
@@ -39,6 +45,8 @@ window.gpuStatus = (epoch, state) => {
     gpu.epoch = epoch;
     gpu.retries = 0;
     gpu.resident.clear();
+    gpu.base = gpu.ack = gpu.sending = null;
+    gpu.inkWaiting = false;
     gpu.busy = gpu.active = gpu.dirty = false;
     document.documentElement.classList.remove("native-view");
     clearTimeout(gpu.timer);
@@ -53,10 +61,13 @@ window.gpuStatus = (epoch, state) => {
     gpu.retries = 0;
     gpu.busy = false;
     gpu.resident = gpu.sent;
-    if (!gpu.active || gpu.dirty) invalidate();
+    gpu.ack = gpu.sending;
+    const redraw = !gpu.active || gpu.dirty;
+    if (redraw) invalidate();
     gpu.active = true;
     gpu.dirty = false;
     document.documentElement.classList.add("native-view");
+    if (!redraw && gpu.inkWaiting) flushInk();
     return;
   }
   if (state === "retry" && ++gpu.retries <= 4) {
@@ -135,13 +146,59 @@ function viewportPacket(visible) {
       sent.add(id);
     }
   }
-  if (gesture?.mode === "draw") {
-    const mark = previewMark(gesture);
-    packet.live = { ...mark, layer: active };
-    if (shapes.includes(mark.kind)) packet.live.d = generate(mark).d;
-  }
   gpu.sent = sent;
+  gpu.base = packet.moving ? null : { ...packet, add: [] };
+  return attachInk(packet);
+}
+function attachInk(packet) {
+  gpu.sending = null;
+  if (gesture?.mode !== "draw") return packet;
+  const mark = gesture.stroke;
+  if (shapes.includes(mark.kind)) {
+    packet.live = { ...mark, layer: active, d: generate(mark).d };
+  } else {
+    const offset = gpu.ack?.mark === mark ? gpu.ack.count : 0;
+    packet.live = {
+      ...mark,
+      layer: active,
+      offset,
+      points: mark.points.slice(offset),
+      prediction: penPrefs.prediction ? gesture.predicted : null,
+    };
+    gpu.sending = { mark, count: mark.points.length };
+  }
   return packet;
+}
+// Pen batches can bypass requestAnimationFrame while the viewport is unchanged.
+// If a frame is busy, submit only the newest preview after presentation.
+function inkChanged() {
+  if (
+    gesture?.type === "pen" &&
+    gpu.active &&
+    gpu.base &&
+    !pending &&
+    !dirtyIndex &&
+    !gpu.dirty &&
+    !shapes.includes(gesture.stroke.kind)
+  )
+    gpu.inkWaiting = true;
+  else invalidate();
+}
+function flushInk() {
+  if (!gpu.inkWaiting || gpu.busy) return;
+  gpu.inkWaiting = false;
+  if (
+    gesture?.mode !== "draw" ||
+    pending ||
+    dirtyIndex ||
+    !gpu.base ||
+    gpu.dirty ||
+    !gpu.active
+  ) {
+    invalidate();
+    return;
+  }
+  renderNative(null);
 }
 function renderNative(visible) {
   if (gpu.state !== "ready") return false;
@@ -151,7 +208,10 @@ function renderNative(visible) {
   }
   try {
     const epoch = gpu.epoch;
-    const json = JSON.stringify(viewportPacket(visible));
+    gpu.inkWaiting = false;
+    const json = JSON.stringify(
+      visible ? viewportPacket(visible) : attachInk({ ...gpu.base }),
+    );
     gpu.busy = true;
     gpu.timer = setTimeout(() => window.gpuStatus(epoch, "failed"), 5000);
     native.render(epoch, json);

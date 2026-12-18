@@ -55,6 +55,54 @@ const fs = require("node:fs");
       0,
     );
     await run("gpu.resident.clear()");
+    const camera = await run("[cx,cy,zoom,angle]");
+    await click("#leftTab");
+    await click("#rightTab");
+    assert.equal(await page.locator("nav").isVisible(), false);
+    assert.equal(await page.locator("aside").isVisible(), false);
+    await click("#leftTab");
+    await click("#rightTab");
+    await click("#focus");
+    await click("#focus");
+    assert.deepEqual(await run("[cx,cy,zoom,angle]"), camera);
+    await run(
+      'penBatch([{phase:"hover",type:"pen",x:491,y:380,side:true},{phase:"button",type:"pen",x:491,y:380}])',
+    );
+    assert.equal(await page.locator("#radial button").count(), 9);
+    await page.screenshot({ path: "build/tools.png" });
+    await click("#radial .hub");
+    await page.waitForSelector("#wheel svg");
+    await page.screenshot({ path: "build/colors.png" });
+    const wheelRect = await page.locator("#wheel").boundingBox();
+    const initial = await page.inputValue("#mixHex");
+    await page.mouse.click(wheelRect.x + 166, wheelRect.y + 82);
+    await page.waitForFunction((v) => $("mixHex").value !== v, initial, {
+      timeout: 1500,
+    });
+    await page.fill("#mixHex", "#123456");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.inputValue("#mixG"), "52");
+    await page.fill("#mixR", "255");
+    await page.keyboard.press("Tab");
+    await click("#applyColor");
+    assert.equal(await run("color"), "#ff3456");
+    await click("#dropper");
+    await page.mouse.move(383, 390);
+    await page.mouse.down();
+    await page.mouse.move(490, 455);
+    await page.waitForFunction('!$("loupe").hidden && gesture.x===490');
+    await page.waitForTimeout(80);
+    const sampled = await page.textContent("#loupe output");
+    await page.mouse.up();
+    assert.equal(await run("color.toUpperCase()"), sampled);
+    assert.equal(await run("tool"), "ink");
+    await click("#grid");
+    await page.check("#snapSettings [name=grid]");
+    await page.fill("#snapSettings [name=step]", "40");
+    await page.selectOption("#snapSettings [name=angle]", "45");
+    await page.screenshot({ path: "build/snapping.png" });
+    await click("#snapSettings button[value=apply]");
+    await page.waitForFunction("snap.grid && snap.step===40");
     await click("#doc");
     await click("#popup button:first-child");
     await click("#confirm");
@@ -63,6 +111,47 @@ const fs = require("node:fs");
       `window.penBatch([{id:-4,phase:'down',type:'pen',x:390,y:345,pressure:.3,tx:10},{id:-4,phase:'cancel',type:'pen',x:390,y:345}])`,
     );
     assert.equal(await run("doc.layers[0].items.length"), 0);
+    await run(
+      'penBatch([{phase:"down",type:"pen",id:-6,x:360,y:420,pressure:.4}])',
+    );
+    await page.waitForSelector("#radial:not([hidden])");
+    await run('penBatch([{phase:"up",type:"pen",id:-6,x:360,y:420}])');
+    await click("#radial [data-tool=ink]");
+    assert.equal(await run("doc.layers[0].items.length"), 0);
+    await page.mouse.move(320, 300);
+    await page.mouse.down();
+    await page.mouse.move(520, 325, { steps: 12 });
+    await page.waitForFunction('gesture?.stroke.kind==="line"', null, {
+      timeout: 2200,
+    });
+    await page.mouse.up();
+    assert.ok(
+      await run(
+        "doc.layers[0].items[0].kind==='line'&&doc.layers[0].items[0].points.every(p=>p[0]%40===0&&p[1]%40===0)",
+      ),
+    );
+    assert.ok(await run("shapeTargets().length===3"));
+    await click("#undo");
+    await click("#grid");
+    await page.uncheck("#snapSettings [name=grid]");
+    await page.selectOption("#snapSettings [name=angle]", "0");
+    await click("#snapSettings button[value=apply]");
+    await page.waitForFunction("!snap.grid");
+    await page.mouse.move(330, 360);
+    await page.mouse.down();
+    for (const [x, y] of [
+      [530, 360],
+      [530, 490],
+      [330, 490],
+      [330, 361],
+    ])
+      await page.mouse.move(x, y, { steps: 8 });
+    await page.waitForFunction('gesture?.stroke.kind==="rect"', null, {
+      timeout: 2000,
+    });
+    await page.mouse.up();
+    assert.equal(await run("validate(doc).layers[0].items[0].kind"), "rect");
+    await click("#undo");
     await click("#tune");
     await click("#popup button:first-child");
     await page.selectOption("[name=pressure]", "light");
@@ -154,6 +243,7 @@ const fs = require("node:fs");
     await page.reload();
     await page.waitForFunction("ready");
     assert.equal(await run("penPrefs.pressure"), "light");
+    assert.equal(await run("snap.step"), 40);
     assert.equal(await run("JSON.stringify(doc)"), model);
     for (let [i, ext] of ["png", "svg", "sketchcraft"].entries()) {
       await click("#export");
@@ -182,7 +272,7 @@ const fs = require("node:fs");
     await page.screenshot({ path: "build/portrait.png" });
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: drawing, select, move, recolor, layers, shapes, fill, lasso, raster, erase, undo, redo, recovery, PNG, SVG, project round-trip",
+      "PASS: pen menu, panels, color wheel, loupe, recognition, snaps, drawing, select, move, recolor, layers, shapes, fill, lasso, raster, erase, undo, redo, recovery, PNG, SVG, project round-trip",
     );
   } finally {
     await browser.close();

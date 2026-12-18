@@ -63,6 +63,9 @@ struct Live {
     seed: u32,
     smoothing: f64,
     points: Vec<Sample>,
+    #[serde(default)]
+    offset: usize,
+    prediction: Option<Sample>,
     d: Option<String>,
 }
 struct Tile {
@@ -197,6 +200,7 @@ pub struct Renderer {
     failed: Arc<AtomicBool>,
     grain: Option<Tile>,
     pencil: Option<(u32, [u8; 3], Tile)>,
+    ink: Vec<Sample>,
 }
 pub fn instance() -> wgpu::Instance {
     let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
@@ -256,6 +260,7 @@ impl Renderer {
             next_texture: 0,
             grain: None,
             pencil: None,
+            ink: Vec::new(),
         })
     }
     fn upload(&mut self, w: u32, h: u32, mut data: Vec<u8>, x: f64, y: f64) -> Tile {
@@ -384,6 +389,21 @@ impl Renderer {
     }
     pub fn render(&mut self, target: &TextureView, input: &str) -> Result<()> {
         let mut frame: Frame = serde_json::from_str(input).map_err(|e| e.to_string())?;
+        // The web layer advances offset only after a successful presentation.
+        // Keep raw samples separate from smoothing and speculative preview tails.
+        if let Some(live) = frame.live.as_mut().filter(|l| l.d.is_none()) {
+            if live.offset > self.ink.len() || live.offset + live.points.len() > 32768 {
+                return Err("Invalid ink delta".into());
+            }
+            self.ink.truncate(live.offset);
+            self.ink.append(&mut live.points);
+            live.points.clone_from(&self.ink);
+            if let Some(tail) = live.prediction {
+                live.points.push(tail)
+            }
+        } else {
+            self.ink.clear();
+        }
         let (w, h) = (target.texture().width(), target.texture().height());
         if w > 8192 || h > 8192 || frame.screen.iter().any(|x| *x <= 0.) {
             return Err("Invalid viewport".into());

@@ -45,6 +45,21 @@ final class PenInput {
             .put("ty",Math.toDegrees(Math.atan(-Math.tan(tilt)*Math.cos(azimuth))))
             .put("side",side).put("erase",e.getToolType(i)==MotionEvent.TOOL_TYPE_ERASER);
     }
+    private boolean buttonInAir;
+    boolean button(MotionEvent e){
+        if(!stylus(e,0) || active!=-1)return false;
+        int button=e.getActionButton();
+        if(button!=MotionEvent.BUTTON_STYLUS_PRIMARY && button!=MotionEvent.BUTTON_STYLUS_SECONDARY && button!=MotionEvent.BUTTON_SECONDARY)return false;
+        if(e.getActionMasked()==MotionEvent.ACTION_BUTTON_PRESS){
+            buttonInAir=true;
+            return true;
+        }
+        if(e.getActionMasked()!=MotionEvent.ACTION_BUTTON_RELEASE || !buttonInAir)return false;
+        buttonInAir=false;
+        try{dispatch(new JSONArray().put(sample(e,0,-1,"button")));}
+        catch(JSONException badSample){cancel();}
+        return true;
+    }
     void hover(MotionEvent e) {
         if(active!=-1 || !stylus(e,0))return;
         hovering=e.getActionMasked()!=MotionEvent.ACTION_HOVER_EXIT;
@@ -53,7 +68,7 @@ final class PenInput {
     }
     void cancel(){
         if(active!=-1||hovering)view.evaluateJavascript("window.cancelPen && window.cancelPen()",null);
-        prediction=null;active=-1;hovering=false;
+        prediction=null;active=-1;hovering=false;buttonInAir=false;
     }
     void touch(MotionEvent e) {
         int a=e.getActionMasked();
@@ -66,6 +81,7 @@ final class PenInput {
         if(i<0||!stylus(e,i))return;
         if(down){
             if(active!=-1)cancel();
+            buttonInAir=false;
             active=e.getPointerId(i);
             hovering=false;
             view.requestUnbufferedDispatch(e);

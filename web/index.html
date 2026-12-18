@@ -25,6 +25,7 @@
         ><button id="redo" title="Redo (Ctrl Shift Z)" data-i="redo"></button>
       </div>
       <div class="end">
+        <button id="quick" title="Quick tools (Q)" data-i="quick"></button>
         <button id="grid" title="Grid and snapping" data-i="grid"></button
         ><button id="focus" title="Hide panels (Tab)" data-i="expand"></button
         ><button
@@ -38,6 +39,22 @@
     <main>
       <canvas id="stage" aria-label="Infinite drawing canvas"></canvas>
       <div id="cursor"></div>
+      <div id="loupe" hidden>
+        <canvas width="99" height="99"></canvas><output></output>
+      </div>
+      <div id="radial" hidden role="group" aria-label="Quick tools"></div>
+      <button
+        id="leftTab"
+        class="edge"
+        data-i="down"
+        title="Hide or show tools"
+      ></button>
+      <button
+        id="rightTab"
+        class="edge"
+        data-i="down"
+        title="Hide or show brush and layers"
+      ></button>
       <nav class="card" id="tools"></nav>
       <aside>
         <section class="card" id="brushes">
@@ -67,12 +84,12 @@
             ></button>
           </div>
           <div class="colorRow">
-            <input
-              type="color"
+            <button
               id="color"
-              value="#183C42"
-              title="Custom color"
-            /><input
+              title="Color wheel (C)"
+              aria-label="Open color wheel"
+            ></button
+            ><input
               id="hex"
               value="#183C42"
               maxlength="7"
@@ -124,6 +141,104 @@
           <button id="confirm" value="ok">Done</button>
         </form>
       </dialog>
+      <dialog id="colors">
+        <div class="heading">
+          <strong>Color studio</strong
+          ><button title="Close" data-i="close" id="cancelColor"></button>
+        </div>
+        <div class="mix">
+          <div id="wheel"></div>
+          <div class="values">
+            <div class="compare">
+              <button id="oldColor" title="Restore original color"></button
+              ><span id="newColor"></span>
+            </div>
+            <label
+              >HEX<input
+                id="mixHex"
+                autocomplete="off"
+                maxlength="7"
+                spellcheck="false"
+            /></label>
+            <label>R<input id="mixR" type="number" min="0" max="255" /></label>
+            <label>G<input id="mixG" type="number" min="0" max="255" /></label>
+            <label>B<input id="mixB" type="number" min="0" max="255" /></label>
+          </div>
+        </div>
+        <div class="heading"><strong>Recent colors</strong></div>
+        <div id="recent"></div>
+        <div class="colorActions">
+          <button
+            id="sampleColor"
+            data-i="picker"
+            title="Sample from canvas"
+          ></button
+          ><button id="saveColor">Add to palette</button
+          ><button class="primary" id="applyColor">Use color</button>
+        </div>
+      </dialog>
+      <dialog id="snapSettings">
+        <form method="dialog">
+          <div class="heading">
+            <strong>Shapes &amp; snapping</strong
+            ><button
+              value="cancel"
+              formnovalidate
+              title="Close"
+              data-i="close"
+            ></button>
+          </div>
+          <p>
+            Draw a line, rectangle or ellipse in ink, pencil or marker. Hold the
+            tip still at the end to straighten it.
+          </p>
+          <label
+            >Recognize on hold<input type="checkbox" name="recognize"
+          /></label>
+          <label
+            >Hold time<select name="delay">
+              <option value="250">250 ms</option>
+              <option value="450">450 ms</option>
+              <option value="700">700 ms</option>
+            </select></label
+          >
+          <div class="rule"></div>
+          <label>Show grid<input name="show" type="checkbox" /></label>
+          <label>Snap to grid<input name="grid" type="checkbox" /></label>
+          <label
+            >Grid spacing (px)<input
+              type="number"
+              name="step"
+              required
+              min="2"
+              max="1024"
+          /></label>
+          <label
+            >Snap to shape points<input type="checkbox" name="objects"
+          /></label>
+          <label
+            >Snap near squares &amp; circles<input type="checkbox" name="equal"
+          /></label>
+          <label
+            >Line angle<select name="angle">
+              <option value="0">Free</option>
+              <option value="15">15°</option>
+              <option value="30">30°</option>
+              <option value="45">45°</option>
+              <option value="90">90°</option>
+            </select></label
+          >
+          <label
+            >Snap distance (screen px)<input
+              type="number"
+              name="radius"
+              required
+              min="2"
+              max="40"
+          /></label>
+          <button value="apply" class="primary">Apply</button>
+        </form>
+      </dialog>
       <dialog id="penSettings">
         <form method="dialog">
           <div class="heading">
@@ -156,6 +271,12 @@
               name="penOnly"
               type="checkbox"
           /></label>
+          <label
+            >Hover button opens quick tools<input name="radial" type="checkbox"
+          /></label>
+          <label
+            >Hold pen tip for quick tools<input name="hold" type="checkbox"
+          /></label>
           <label id="estimate"
             >Predict motion when supported<input
               name="prediction"
@@ -173,6 +294,9 @@
     <script src="storage.js"></script>
     <script src="regions.js"></script>
     <script src="viewport.js"></script>
+    <script src="iro.js"></script>
+    <script src="studio.js"></script>
+    <script src="shapes.js"></script>
     <script src="pen.js"></script>
     <script src="app.js"></script>
   </body>

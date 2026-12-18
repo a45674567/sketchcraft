@@ -22,8 +22,6 @@ let zoom = 1,
   W = 1,
   H = 1,
   dpr = 1,
-  grid = false,
-  snapGrid = false,
   space = false,
   penOnly = !!native;
 let undo = [],
@@ -506,11 +504,11 @@ function draw() {
     c.restore();
     scene(c, visible, true);
   }
-  if (grid) {
+  if (snap.show) {
     c.lineWidth = 0.75 / zoom;
     c.strokeStyle = "#375a6c40";
     c.beginPath();
-    let step = 25;
+    let step = snap.step;
     while (step * zoom < 10) step *= 2;
     for (let i = 0; i < 2; i++)
       for (
@@ -528,6 +526,7 @@ function draw() {
       }
     c.stroke();
   }
+  drawGuides(c);
   if (gesture?.mode === "lasso") {
     const outline = lassoPath(gesture.points);
     c.save();
@@ -671,6 +670,7 @@ function setTool(t) {
 }
 function pickColor(hex) {
   color = hex.toLowerCase();
+  rememberColor(color);
   if (selected && !selected.tiles) updateItem(selected, { ...selected, color });
   syncBrush();
 }
@@ -695,7 +695,8 @@ function syncBrush() {
       "--at",
       (100 * ($(id).value - 1)) / ($(id).max - 1) + "%",
     );
-  $("color").value = color;
+  $("color").style.backgroundColor = color;
+  $("dropper").classList.toggle("on", tool === "picker");
   $("hex").value = color.toUpperCase();
   let c = $("swatch").getContext("2d");
   c.clearRect(0, 0, 144, 56);
@@ -860,7 +861,11 @@ function pointer(e) {
   if (!ready || committing) return;
   let { phase, id, x, y, type } = e;
   if (phase === "cancel") {
-    if (gesture?.id === id || gesture?.mode === "pinch") gesture = null;
+    if (gesture?.id === id || gesture?.mode === "pinch") {
+      stopSample();
+      clearTimeout(gesture.hold);
+      gesture = null;
+    }
     contacts.delete(id);
     invalidate();
     return;
@@ -917,21 +922,8 @@ function pointer(e) {
       refresh();
       invalidate();
     } else if (mode === "picker") {
-      // Sample the document even when the UI overlay is transparent.
-      const probe = canvas(1, 1).getContext("2d");
-      probe.translate(0.5 - x, 0.5 - y);
-      transform(probe);
-      probe.fillStyle = doc.paper;
-      probe.fillRect(0, 0, doc.width, doc.height);
-      scene(probe);
-      const rgb = probe.getImageData(0, 0, 1, 1).data;
-      pickColor(
-        "#" +
-          Array.from(rgb.slice(0, 3), (v) =>
-            v.toString(16).padStart(2, "0"),
-          ).join(""),
-      );
-      if (!e.pick) setTool(lastBrush);
+      gesture = { ...base, mode: "picker", temporary: e.pick };
+      sampleAt(gesture, x, y);
     } else if (writable()) {
       if (mode === "lasso" || mode === "fill") {
         gesture = { ...base, mode, points: [down] };
@@ -948,11 +940,14 @@ function pointer(e) {
           points: [stylusPoint(e)],
           seed: Math.floor(Math.random() * 4294967295),
           smoothing: smooth,
-          grid: snapGrid ? 25 : 0,
+          grid: 0,
           engine: 1,
         },
+        side: e.side || e.erase,
       };
-      invalidate();
+      gesture.startPoint = gesture.stroke.points[0];
+      holdAction(gesture);
+      inkChanged();
     }
   } else {
     const g = gesture;
@@ -979,6 +974,16 @@ function pointer(e) {
       return;
     }
     if (id !== g.id) return;
+    if (g.mode === "picker") {
+      if (phase === "up") {
+        gesture = null;
+        const value = inspectColor(x, y);
+        stopSample();
+        if (value) pickColor(value);
+        if (!g.temporary) setTool(lastBrush);
+      } else sampleAt(g, x, y);
+      return;
+    }
     if (g.mode === "pan") {
       cx = g.cx + x - g.x;
       cy = g.cy + y - g.y;
@@ -1003,14 +1008,30 @@ function pointer(e) {
       return;
     }
     if (g.mode === "draw") {
+      if (g.original) {
+        if (phase === "up") return finish(g);
+        if (lengthBetween(g.rest, world(x, y)) * zoom <= 12) return;
+        g.stroke = g.original;
+        g.original = null;
+        g.guides = [];
+        g.rest = null;
+        toast("Freehand");
+      }
       const pts = g.stroke.points,
         p = stylusPoint(e),
         prev = pts.at(-1);
-      if (Math.hypot(p[0] - prev[0], p[1] - prev[1]) * zoom > 0.4) {
-        if (shapes.includes(g.stroke.kind)) pts[1] = p;
-        else pts.push(p);
+      if (shapes.includes(g.stroke.kind)) {
+        if (lengthBetween(g.startPoint, p) * zoom >= 4) clearTimeout(g.hold);
+        g.stroke = fitShape(g, g.stroke.kind, g.startPoint, p);
+      } else if (lengthBetween(p, prev) * zoom > 0.4) {
+        pts.push(p);
+        if (phase !== "up") holdAction(g);
       }
-      if (phase === "up") return finish(g);
+      if (phase === "up") {
+        clearTimeout(g.hold);
+        return finish(g);
+      }
+      return inkChanged();
     }
     if (phase === "up") {
       gesture = null;
@@ -1066,6 +1087,8 @@ stage.onwheel = (e) => {
 window.onblur = () => {
   space = false;
   window.cancelPen();
+  stopSample();
+  closeTools();
   contacts.clear();
   if (!committing) gesture = null;
   invalidate();
@@ -1275,35 +1298,14 @@ function docMenu(e) {
     ["help", "Help & licenses", help],
   ]);
 }
-function gridMenu() {
-  pop($("doc"), [
-    [
-      "grid",
-      grid ? "Hide grid" : "Show grid",
-      () => {
-        grid = !grid;
-        invalidate();
-      },
-    ],
-    [
-      "fit",
-      snapGrid ? "Disable shape snap" : "Snap shapes to grid",
-      () => {
-        snapGrid = !snapGrid;
-        grid = snapGrid;
-        invalidate();
-      },
-    ],
-  ]);
-}
 function help() {
   modal(
     "SketchCraft",
     [
       "Draw on or beyond the paper. Use the hand or hold Space to pan. Pinch to zoom and rotate. Tap with two or three fingers for undo or redo.",
-      "A lifts pixels with the lasso. F fills a connected area on the active layer. V selects objects. Drag to move, use + / − to scale, or choose a new color or width. B ink · P pencil · E erase · I eyedropper · 0 fit · Tab hide panels.",
+      "A lifts pixels with the lasso. F fills a connected area on the active layer. V selects objects. Drag to move, use + / − to scale, or choose a new color or width. B ink · P pencil · E erase · I eyedropper · 0 fit · Tab hide panels · Q quick tools · C color wheel. Hold the pen tip still to open quick tools, or hold at the end of a stroke to recognize a shape.",
       "The latest drawing saves locally. Export a .sketchcraft copy before switching projects. PNG and SVG use the paper bounds.",
-      "Engine 0.2 · PhotoCraft, Craft Geometry, Vello, wgpu and Rust dependencies.",
+      "Engine 0.3 · iro.js, PhotoCraft, Craft Geometry, Vello, wgpu and Rust dependencies.",
     ],
     () => {
       if (window.bundledLicenses) {
@@ -1331,6 +1333,8 @@ function chooseBrush(t) {
   setTool(t);
 }
 function setup() {
+  loadSnaps();
+  setupStudio();
   for (let t of tools) {
     if (t === "-") {
       let hr = document.createElement("div");
@@ -1402,16 +1406,12 @@ function setup() {
     if (selected?.points && !selected.tiles)
       updateItem(selected, generate({ ...selected, width: size }));
   });
-  $("color").onchange = () => pickColor($("color").value);
+
   $("hex").onchange = () =>
     /^#?[\da-f]{6}$/i.test($("hex").value)
       ? pickColor("#" + $("hex").value.slice(-6))
       : syncBrush();
-  $("paletteButton").onclick = () => {
-    palette = [color, ...palette.filter((c) => c !== color)].slice(0, 14);
-    syncBrush();
-    toast("Palette updated");
-  };
+  $("paletteButton").onclick = () => addPalette(color);
   $("dropper").onclick = () => setTool("picker");
   $("add").onclick = addLayer;
   $("help").onclick = help;
@@ -1440,17 +1440,15 @@ function setup() {
       ["ink", "SVG artwork", svg],
       ["save", "SketchCraft project", project],
     ]);
-  $("inspector").onclick = () => {
-    document.body.classList.remove("zen");
-    document.body.classList.toggle("hide");
-    resetView();
-  };
-  $("focus").onclick = () => {
-    document.body.classList.toggle("zen");
-    resetView();
-  };
+  $("inspector").onclick = () => togglePanels("hide");
+  $("focus").onclick = () => togglePanels("zen");
   window.onkeydown = guarded((e) => {
-    if (!ready || e.target.tagName === "INPUT" || $("modal").open) return;
+    if (
+      !ready ||
+      e.target.tagName === "INPUT" ||
+      document.querySelector("dialog[open]")
+    )
+      return;
     const k = e.key.toLowerCase();
     if (e.metaKey || e.ctrlKey) {
       if (!["z", "y", "s", "o"].includes(k)) return;
@@ -1467,7 +1465,14 @@ function setup() {
       e.preventDefault();
       $("focus").click();
     }
+    if (k === "q") quickTools();
+    if (k === "c") {
+      closeTools();
+      showColors();
+    }
     if (k === "escape") {
+      closeTools();
+      stopSample();
       popup.hidden = true;
       gesture = null;
       selected = null;
