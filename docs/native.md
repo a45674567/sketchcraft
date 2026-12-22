@@ -1,6 +1,6 @@
-# SketchCraft Rust · 0.7.0-alpha.3
+# SketchCraft Rust · 0.7.0-alpha.4
 
-This preview installs as **SketchCraft Rust** on ARM64 Android 8 or newer with a compatible Vulkan 1.1 driver. It has a separate app ID and storage from SketchCraft 0.6.0. Keep the original installed and keep independent copies of your projects while testing.
+This preview installs as **SketchCraft Rust** on ARM64 Android 8 or newer and prefers a compatible Vulkan 1.1 driver. It has a separate app ID and storage from SketchCraft 0.6.0. Keep the original installed and keep independent copies of your projects while testing.
 
 ## Moving a drawing on a Galaxy Tab
 
@@ -15,7 +15,21 @@ The editor keeps one automatic recovery file. Changes trigger a save after a bri
 
 ## Drawing and navigation
 
-Alpha 3 updates Rust Alphas 1 and 2 in place. Keep a separate backup of important drawings. The previous grid setting carries over to the new snapping controls.
+Alpha 4 updates Rust Alphas 1 through 3 in place. Keep a separate backup of important drawings. The previous grid setting carries over to the new snapping controls.
+
+### Finding the restored controls
+
+- **Drawing name → Rename drawing / Artboard settings** edits the name, paper size, hex color and grain. Changing dimensions preserves artwork outside the paper. Undo restores the previous settings.
+- **Drawing name → View and panels** swaps the toolbars for left-handed drawing, hides each side separately and selects Light, Dark or Use device theme. Zoom in, zoom out, Actual size and Straighten preserve the point at the center of the workspace. Fit drawing resets rotation.
+- Tap a name, hex value, PDF page or dimension in an Android dialog to use the system keyboard. Handwriting input depends on the selected keyboard and device settings.
+- Open **All actions → Gesture guide** for pen and touch instructions. **Drawing name → Help and licenses** also leads to the bundled license notices.
+- Open **Pen and gestures** to check the active renderer and choose Light, Linear or Firm pressure. The software preference takes effect when the Android drawing surface is recreated. Closing and reopening the app is the simplest way to switch. Software mode is slower, especially with many visible strokes or photos. Android tries this renderer if Vulkan initialization or presentation fails.
+
+### Color and brushes
+
+Tap the active color to open the wheel. Drag for hue and saturation, use the brightness or RGB sliders, or enter six hex digits. Compare the new color with the original. Tap the original swatch to reset, **Save swatch** to keep a color, or **Apply color** to use it. The palette holds 14 swatches and the recent list holds eight colors. The eyedropper shows an 11 × 11 pixel magnifier and takes its sample on release.
+
+Open **All actions → Brush studio** to preview a pressure-sensitive stroke. Adjust the tip and texture, then choose **Use brush**. **Save copy** stores a unique name for up to 24 custom brushes. **Delete preset** removes the chosen custom preset. To repaint an existing paint or airbrush stroke, select it and open Brush studio. Adjust the brush and tap **Update stroke**. The original samples are retained.
 
 ### S Pen
 
@@ -48,8 +62,9 @@ Enable **Straighten near-squares and circles** to equalize nearly matching sides
 
 ### Editing
 
-- With Bézier selected, tap corners or drag out handles. Use **Finish** or **Close path**. With Select, drag squares to move anchors and circles to bend segments. Use **Edit vector points** to convert a line, rectangle or ellipse. Selection commands appear in the inspector, also accessible through **All actions → Brush**.
-- **Layers** has visibility, order, lock, blend, opacity, masking and layer copy/paste. The lasso lifts selected pixels into a movable object. Use the moon or sun button for dark or light mode.
+- **Select** checks visible, unlocked layers from front to back and skips transparent image pixels, fully erased regions and hidden mask areas. A selection loads its color, width and opacity. Use the inspector to scale, duplicate, delete, deselect or apply style changes. Hidden panels can be reached through **All actions → Brush**.
+- With **Bézier**, tap corners or drag out handles. Finish or close the path. With Select, drag squares to move anchors and circles to bend segments. Use **Edit vector points** to convert a line, rectangle or ellipse. **Continue curve** extends an open path, including after scaling or moving it. Link or unlink handles, split a segment or remove a point in the inspector.
+- **Layers** controls visibility, order, lock, blend, opacity and clipboard operations. Rename or duplicate the active layer. **Clear paint** keeps the mask. **Remove mask** keeps the artwork. Both can be undone. The lasso lifts selected pixels into a movable object.
 
 ## File exchange
 
@@ -93,13 +108,24 @@ For Linux development, use X11 or XWayland and a Vulkan driver. The optional dir
 cargo run --locked --features studio --bin sketchcraft-studio -- ./Drawings
 ```
 
-The mouse wheel zooms at the pointer. Z and Y undo and redo. B, E, N and V switch to ink, eraser, Bézier and Select. Q opens Quick tools, 0 fits the paper and Escape cancels.
+The mouse wheel zooms at the pointer. With a physical keyboard on Android or Linux, use the following shortcuts.
+
+| Keys | Actions |
+| --- | --- |
+| B, P, E, S | Ink, pencil, erase, smudge |
+| F, A, V, I | Fill, lasso, select, eyedropper |
+| R, O, L, N | Rectangle, ellipse, line, Bézier |
+| H, hold Space, 0 | Pan tool, temporary pan, fit paper |
+| Tab, Q, C | Toggle panels, quick wheel, color |
+| Enter, Delete, Escape | Finish curve, remove selection or last draft point, dismiss or cancel |
+| Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | Undo, redo |
+| Ctrl+S, Ctrl+O | Save a copy, open a file |
 
 ## Implementation and verification
 
-The `studio` Cargo feature selects the native editor. `src/studio/activity.rs` handles Android lifecycle, historical motion samples, pressure, tilt and pen buttons through android-activity. Rust calls Android's storage and MotionPredictor APIs via JNI. Android's NDK lacks an activity-result callback. The APK includes one Java class, `android/native/FileActivity.java`, which extends NativeActivity to launch the system intent on the UI thread and return the selected URI or cancellation. Rust handles document streams and codecs. No WebView, JavaScript, HTML or WebAssembly ships in the APK. The Linux host uses winit. Both hosts share the same document, input, UI and file code.
+The `studio` Cargo feature selects the native editor. `src/studio/activity.rs` handles Android lifecycle, historical motion samples, pressure, tilt and pen buttons through android-activity. Rust calls Android's storage and MotionPredictor APIs via JNI. Android's NDK lacks an activity-result callback. The APK includes one Java class, `android/native/FileActivity.java`, which extends NativeActivity to handle the system document picker and text input dialogs. Rust handles document streams and codecs. No WebView, JavaScript, HTML or WebAssembly ships in the APK. The Linux host uses winit. Both hosts share the same document, input, UI and file code.
 
-Vello draws the artwork and egui-wgpu composites the controls into the same Vulkan frame. The renderer receives typed Rust frames and reuses cached geometry and textures by object ID. The JSON files under assets hold the original sample, icons and preset data. Use `scripts/android-legacy.sh` for the 0.6.0 Android bridge and `scripts/web.sh` for the browser client after the compatibility setup in the README.
+Vello draws the artwork and egui-wgpu composites the controls into the same Vulkan frame. The Android software path uses tiny-skia for artwork and composites egui meshes into a native window buffer. The renderer receives typed Rust frames and reuses cached geometry and textures by object ID. The JSON files under assets hold the original sample, icons and preset data. Use `scripts/android-legacy.sh` for the 0.6.0 Android bridge and `scripts/web.sh` for the browser client after the compatibility setup in the README.
 
 ```sh
 cargo fmt -p sketchcraft -- --check
@@ -117,4 +143,4 @@ cargo test --locked --test gpu -- --ignored
 
 The Vulkan editor test writes screenshots under build and exercises a stroke, the Export control, the pen wheel and snapping settings. For independent file fixtures, prepare the 0.6.0 editor and format tests in the [README](../README.md#verification) first, then set `EXTERNAL=1` and `SKETCHCRAFT_PROJECT=build/test.sketchcraft` for the native tests.
 
-Before making this the primary tablet build, verify actual S Pen hover and pressure, quick taps, two-finger navigation, rotation and split screen, switching apps during a stroke, background recovery and opening and placing both photo fixtures from Downloads, cancelling the picker and reopening a project saved to another provider. Compare sustained drawing latency and memory use against 0.6.0 on the Galaxy Tab S11. Desktop Vulkan tests cannot establish these device results.
+Tablet verification should include both rendering paths, Samsung keyboard and handwriting entry, the left-handed layout, actual S Pen hover and pressure, quick taps, two-finger navigation, rotation and split screen, switching apps during a stroke, background recovery and opening and placing both photo fixtures from Downloads, cancelling the picker and reopening a project saved to another provider. Compare sustained drawing latency and memory use against 0.6.0 on the Galaxy Tab S11. Desktop Vulkan tests cannot establish these device results.

@@ -97,6 +97,12 @@ fn button(ui: &mut Ui, title: &str) -> bool {
 }
 impl Editor {
     pub fn ui(&mut self, ui: &mut Ui) {
+        if self.workspace.device_theme {
+            self.dark = self.device_dark
+        }
+        if self.panel != Panel::Color {
+            self.reset_mixer()
+        }
         ui.ctx().set_theme(if self.dark {
             egui::Theme::Dark
         } else {
@@ -138,12 +144,31 @@ impl Editor {
                     if icon(ui, "redo", "Redo", false) {
                         self.undo(true)
                     }
+                    if ui.available_width() > 550. {
+                        ui.separator();
+                        for (label, hidden) in [
+                            ("Tools", &mut self.workspace.hide_tools),
+                            ("Inspector", &mut self.workspace.hide_inspector),
+                        ] {
+                            if ui
+                                .selectable_label(self.panels && !*hidden, label)
+                                .clicked()
+                            {
+                                if self.panels {
+                                    *hidden = !*hidden
+                                } else {
+                                    self.panels = true;
+                                    *hidden = false
+                                }
+                            }
+                        }
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if icon(ui, "share", "Export", false) {
                             self.panel = Panel::Export
                         }
                         if icon(ui, "panels", "Hide panels", !self.panels) {
-                            self.panels = !self.panels
+                            self.toggle_panels()
                         }
                         if icon(ui, "quick", "Quick tools", false) {
                             self.quick_center = None;
@@ -151,7 +176,7 @@ impl Editor {
                         }
                         if wide {
                             if icon(ui, if self.dark { "sun" } else { "moon" }, "Theme", false) {
-                                self.dark = !self.dark
+                                self.panel = Panel::View
                             }
                             if icon(
                                 ui,
@@ -172,40 +197,50 @@ impl Editor {
                     });
                 });
             });
-        if self.panels {
-            egui::Panel::left("tools")
-                .exact_size(56.)
+        if self.panels && !self.workspace.hide_tools {
+            (if self.workspace.left_handed {
+                egui::Panel::right("tools")
+            } else {
+                egui::Panel::left("tools")
+            })
+            .exact_size(56.)
+            .resizable(false)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.;
+                ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for (t, name) in TOOLS {
+                            if icon(ui, t, name, self.tool == t) {
+                                self.tool(t)
+                            }
+                        }
+                        if icon(ui, "picker", "Eyedropper", self.tool == "picker") {
+                            self.tool("picker")
+                        }
+                        if icon(ui, "image", "Open image", false) {
+                            self.place = true;
+                            self.panel = Panel::Files
+                        }
+                    });
+            });
+        }
+        if self.panels && !self.workspace.hide_inspector {
+            if wide {
+                (if self.workspace.left_handed {
+                    egui::Panel::left("inspector")
+                } else {
+                    egui::Panel::right("inspector")
+                })
+                .exact_size(225.)
                 .resizable(false)
                 .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.;
-                    ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            for (t, name) in TOOLS {
-                                if icon(ui, t, name, self.tool == t) {
-                                    self.tool(t)
-                                }
-                            }
-                            if icon(ui, "picker", "Eyedropper", self.tool == "picker") {
-                                self.tool("picker")
-                            }
-                            if icon(ui, "image", "Open image", false) {
-                                self.place = true;
-                                self.panel = Panel::Files
-                            }
-                        });
-                });
-            if wide {
-                egui::Panel::right("inspector")
-                    .exact_size(225.)
-                    .resizable(false)
-                    .show(ui, |ui| {
-                        ScrollArea::vertical().show(ui, |ui| {
-                            self.inspector(ui);
-                            ui.separator();
-                            self.layers(ui)
-                        });
+                    ScrollArea::vertical().show(ui, |ui| {
+                        self.inspector(ui);
+                        ui.separator();
+                        self.layers(ui)
                     });
+                });
             } else {
                 egui::Panel::bottom("brush")
                     .exact_size(52.)
@@ -302,24 +337,38 @@ impl Editor {
                     );
                 }
             }
-            if let Some(n) = self.first.first() {
+            if let Some(n) = self.first.first().filter(|_| self.first.len() == 1) {
                 painter.circle_filled(screen(Point::new(n.p[0], n.p[1])), 5., TEAL);
             }
         }
         for target in self.guides() {
             painter.circle(screen(target), 6., Color32::WHITE, Stroke::new(2., TEAL));
         }
-        if let Some((p, [red, green, blue])) = self.sample_preview() {
+        if let Some((p, [red, green, blue], pixels, sample)) = self.sample_preview() {
             let tip = pos2(p.x as f32, p.y as f32);
             painter.circle_stroke(tip, 5., Stroke::new(2., TEAL));
-            let preview = tip + vec2(0., if tip.y < r.top() + 80. { 48. } else { -48. });
-            painter.circle(
-                preview,
-                24.,
+            let center = tip + vec2(0., if tip.y < r.top() + 130. { 72. } else { -72. });
+            let cell = vec2(8., 8.);
+            painter.rect_filled(
+                egui::Rect::from_center_size(center, vec2(98., 98.)),
+                6.,
                 Color32::from_rgb(red, green, blue),
-                Stroke::new(3., Color32::WHITE),
             );
-            painter.circle_stroke(preview, 26., Stroke::new(1., TEAL));
+            for dy in -5..=5 {
+                for dx in -5..=5 {
+                    let pixel = pixels
+                        .get_pixel((sample.x as i32 + dx) as u32, (sample.y as i32 + dy) as u32);
+                    let [red, green, blue, alpha] = pixel.0;
+                    let pos = center + vec2(dx as f32, dy as f32) * 8.;
+                    painter.rect_filled(
+                        egui::Rect::from_center_size(pos, cell),
+                        0.,
+                        Color32::from_rgba_unmultiplied(red, green, blue, alpha),
+                    );
+                }
+            }
+            painter.circle_stroke(center, 5., Stroke::new(3., Color32::WHITE));
+            painter.circle_stroke(center, 6., Stroke::new(1., Color32::BLACK));
         } else if let Some(p) = self.cursor.filter(|_| self.pen.hover) {
             if self.panel == Panel::None && self.stage.contains(p) {
                 let pos = pos2(p.x as f32, p.y as f32);
@@ -428,14 +477,7 @@ impl Editor {
         ui.label("Opacity");
         ui.add(Slider::new(&mut self.alpha, 0.01..=1.0).fixed_decimals(2));
         ui.horizontal(|ui| {
-            for color in [
-                [24, 58, 67],
-                [23, 143, 133],
-                [250, 189, 91],
-                [229, 94, 66],
-                [125, 90, 171],
-                [255, 255, 255],
-            ] {
+            for color in self.workspace.palette.clone().into_iter().take(6) {
                 let [r, g, b] = color;
                 if ui
                     .add_sized(
@@ -444,7 +486,7 @@ impl Editor {
                     )
                     .clicked()
                 {
-                    self.color = color
+                    self.apply_color(color)
                 }
             }
         });
@@ -500,6 +542,9 @@ impl Editor {
                     }
                 }
                 if m.kind == "curve" {
+                    if !m.closed && button(ui, "Continue curve") {
+                        self.extend_curve()
+                    }
                     let idx = self.node.min(m.nodes.len() - 1);
                     ui.horizontal_wrapped(|ui| {
                         ui.label(format!("Point {}", idx + 1));
@@ -512,11 +557,18 @@ impl Editor {
                             .clicked()
                         {
                             let mut a = m.clone();
-                            a.nodes[idx].smooth = !a.nodes[idx].smooth;
-                            self.update(a)
+                            a.toggle_smooth(idx);
+                            if a.curve().is_ok() {
+                                self.update(a)
+                            }
                         }
                         if ui.button("Split").clicked() {
                             let mut a = m.clone();
+                            let idx = if !m.closed && idx + 1 == m.nodes.len() {
+                                idx - 1
+                            } else {
+                                idx
+                            };
                             match a.split(idx) {
                                 Ok(()) => {
                                     self.node = idx + 1;
@@ -525,11 +577,12 @@ impl Editor {
                                 Err(e) => self.status = e,
                             }
                         }
-                        if m.nodes.len() > if m.closed { 3 } else { 2 }
-                            && ui.button("Remove").clicked()
-                        {
+                        if m.nodes.len() > 2 && ui.button("Remove").clicked() {
                             let mut a = m.clone();
                             a.nodes.remove(idx);
+                            if a.nodes.len() == 2 {
+                                a.closed = false
+                            }
                             if a.curve().is_ok() {
                                 self.update(a)
                             }
@@ -547,11 +600,20 @@ impl Editor {
                         }
                     });
                 }
-                if m.tiles.is_empty() && button(ui, "Apply color and opacity") && self.writable() {
-                    let mut m = m.clone();
-                    m.color = self.hex();
-                    m.alpha = self.alpha;
-                    self.update(m)
+                if button(
+                    ui,
+                    if m.tiles.is_empty() {
+                        "Apply width, color and opacity"
+                    } else {
+                        "Apply opacity"
+                    },
+                ) {
+                    if let Err(e) = self.apply_style() {
+                        self.status = e
+                    }
+                }
+                if button(ui, "Deselect") {
+                    self.state.selected = None
                 }
             }
         }
@@ -570,11 +632,7 @@ impl Editor {
                 })
             }
             if icon(ui, "mask", "Mask", self.tool.starts_with("mask")) {
-                self.tool(if self.tool == "maskHide" {
-                    "maskRestore"
-                } else {
-                    "maskHide"
-                })
+                self.mask_tool(self.tool == "maskHide")
             }
             if icon(ui, "more", "Layer options", false) {
                 self.panel = Panel::Layers
@@ -683,6 +741,18 @@ impl Editor {
                 ui.label("Pause after drawing to straighten. Move again to return to freehand.");
             }
             Panel::Pen => {
+                #[cfg(target_os = "android")]
+                {
+                    ui.label(self.renderer_name);
+                    ui.checkbox(&mut self.workspace.software, "Use software renderer");
+                    ui.small("Takes effect when the drawing surface reopens. Vulkan is faster on supported tablets.");
+                }
+                ui.label("Pen pressure");
+                ui.horizontal(|ui| {
+                    for (label, value) in [("Light", 0.65), ("Linear", 1.), ("Firm", 1.55)] {
+                        ui.selectable_value(&mut self.pressure, value, label);
+                    }
+                });
                 ui.label("Side button held at contact");
                 ui.horizontal_wrapped(|ui| {
                     for (mode, name) in [
@@ -732,7 +802,9 @@ impl Editor {
                         ("Pen and gestures", Panel::Pen),
                         ("Shapes & snapping", Panel::Snap),
                         ("Clipboard", Panel::Clipboard),
+                        ("Gesture guide", Panel::Guide),
                         ("Brush", Panel::Brush),
+                        ("Brush studio", Panel::Studio),
                         ("Layers", Panel::Layers),
                         ("Color", Panel::Color),
                         ("Files", Panel::Files),
@@ -741,6 +813,13 @@ impl Editor {
                         if ui.button(name).clicked() {
                             self.panel = p
                         }
+                    }
+                    if ui.button("Eyedropper").clicked() {
+                        self.tool("picker")
+                    }
+                    if ui.button("Place image").clicked() {
+                        self.place = true;
+                        self.panel = Panel::Files
                     }
                     if ui.button("Undo").clicked() {
                         self.undo(false);
@@ -751,11 +830,11 @@ impl Editor {
                         self.panel = Panel::None
                     }
                     if ui.button("Panels").clicked() {
-                        self.panels = !self.panels;
+                        self.toggle_panels();
                         self.panel = Panel::None
                     }
-                    if ui.button("Theme").clicked() {
-                        self.dark = !self.dark
+                    if ui.button("View and panels").clicked() {
+                        self.panel = Panel::View
                     }
                     if ui.button("Pen zoom and rotate").clicked() {
                         self.navigate_once()
@@ -778,9 +857,16 @@ impl Editor {
             Panel::Pen => "Pen and gestures",
             Panel::Snap => "Shapes & snapping",
             Panel::Clipboard => "Clipboard",
+            Panel::Studio => "Brush studio",
             Panel::Brush => "Brush and pen",
             Panel::Layers => "Layers",
             Panel::New => "New drawing",
+            Panel::Artboard => "Drawing and artboard",
+            Panel::RenameLayer => "Rename layer",
+            Panel::SaveBrush => "Save brush",
+            Panel::View => "View and panels",
+            Panel::Guide => "Gesture guide",
+            Panel::Licenses => "Licenses",
             Panel::Color => "Color",
             Panel::Files => "Drawings",
             _ => "Export",
@@ -794,68 +880,25 @@ impl Editor {
             } else {
                 318.
             })
-            .default_height(if matches!(which, Panel::Pen | Panel::Snap) {
-                650.
-            } else {
-                420.
-            })
+            .default_height(710.)
             .max_height((ui.ctx().content_rect().height() - 80.).max(80.))
             .vscroll(true);
         let window = win.show(ui.ctx(), |ui| {
             ui.spacing_mut().interact_size.y = 36.;
             match which {
-                Panel::New => {
-                    ui.add(egui::TextEdit::singleline(&mut self.next_name).char_limit(48));
-                    #[cfg(target_os = "android")]
-                    {
-                        for row in ["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM-_"] {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 2.;
-                                for ch in row.chars() {
-                                    if ui
-                                        .add_sized([27., 34.], egui::Button::new(ch.to_string()))
-                                        .clicked()
-                                        && self.next_name.len() < 48
-                                    {
-                                        self.next_name.push(ch)
-                                    }
-                                }
-                            });
-                        }
-                        ui.horizontal(|ui| {
-                            if ui.button("Clear").clicked() {
-                                self.next_name.clear()
-                            }
-                            if ui.button("Space").clicked() && self.next_name.len() < 48 {
-                                self.next_name.push(' ')
-                            }
-                            if ui.button("Delete").clicked() {
-                                self.next_name.pop();
-                            }
-                        });
-                    }
-
-                    for (k, name) in ["Width", "Height"].iter().enumerate() {
-                        ui.add(Slider::new(&mut self.new_size[k], 16..=8192).text(*name));
-                    }
-                    if button(ui, "Create") {
-                        let [w, h] = self.new_size;
-                        self.replace(Document::blank(
-                            if self.next_name.trim().is_empty() {
-                                "Untitled"
-                            } else {
-                                self.next_name.trim()
-                            },
-                            w,
-                            h,
-                        ))
-                    }
+                Panel::New | Panel::Artboard | Panel::SaveBrush | Panel::RenameLayer => {
+                    self.form(ui)
                 }
+                Panel::View => self.view_panel(ui),
+                Panel::Guide | Panel::Licenses => self.help(ui),
                 Panel::Quick | Panel::Pen | Panel::Clipboard | Panel::Snap | Panel::Actions => {
                     self.control_panel(ui, which)
                 }
                 Panel::Brush => {
                     self.inspector(ui);
+                    if button(ui, "Brush studio") {
+                        self.panel = Panel::Studio
+                    }
                     ui.add(Slider::new(&mut self.smoothing, 0.0..=1.).text("Smoothing"));
                     ui.add(Slider::new(&mut self.pressure, 0.45..=2.).text("Pressure"));
                     ui.checkbox(&mut self.finger_ink, "Draw with a finger");
@@ -865,7 +908,10 @@ impl Editor {
                     if button(ui, "Shapes & snapping") {
                         self.panel = Panel::Snap
                     }
-                    self.brush_ui(ui);
+                }
+                Panel::Studio => {
+                    ui.add(Slider::new(&mut self.width, 1.0..=128.).text("Size"));
+                    self.brush_ui(ui)
                 }
                 Panel::Layers => {
                     self.layers(ui);
@@ -905,6 +951,17 @@ impl Editor {
                     if i != self.state.layer {
                         return;
                     }
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Rename").clicked() {
+                            self.begin_form(Panel::RenameLayer)
+                        }
+                        if ui.button("Duplicate").clicked() {
+                            self.duplicate_layer()
+                        }
+                        if ui.button("Clear paint").clicked() {
+                            self.clear_layer(false)
+                        }
+                    });
                     let mut o = l.opacity;
                     if ui
                         .add(Slider::new(&mut o, 0.0..=1.0).text("Opacity"))
@@ -921,10 +978,10 @@ impl Editor {
                     });
                     ui.horizontal_wrapped(|ui| {
                         if ui.button("Paint mask").clicked() {
-                            self.tool("maskHide")
+                            self.mask_tool(false)
                         }
                         if ui.button("Restore mask").clicked() {
-                            self.tool("maskRestore")
+                            self.mask_tool(true)
                         }
                         if ui
                             .button(if l.mask_off {
@@ -933,8 +990,15 @@ impl Editor {
                                 "Disable mask"
                             })
                             .clicked()
+                            && !l.locked
                         {
-                            self.change(|s| s.edit().mask_off = !l.mask_off)
+                            self.change(|s| s.edit().mask_off = !l.mask_off);
+                            if self.tool.starts_with("mask") {
+                                self.tool("ink")
+                            }
+                        }
+                        if ui.button("Remove mask").clicked() {
+                            self.clear_layer(true)
                         }
                         if ui.button("Copy layer").clicked() {
                             self.copy_content(false, false)
@@ -944,40 +1008,36 @@ impl Editor {
                         }
                     });
                 }
-                Panel::Color => {
-                    ui.heading(self.hex());
-                    let mut c = egui::ecolor::Hsva::from_srgb(self.color);
-                    egui::color_picker::color_picker_hsva_2d(
-                        ui,
-                        &mut c,
-                        egui::color_picker::Alpha::Opaque,
-                    );
-                    self.color = c.to_srgb();
-                    for (n, v) in ["Red", "Green", "Blue"]
-                        .into_iter()
-                        .zip(self.color.iter_mut())
-                    {
-                        ui.add(Slider::new(v, 0..=255).text(n));
-                    }
-                    if button(ui, "Eyedropper") {
-                        self.tool("picker")
-                    }
-                }
+                Panel::Color => self.color_panel(ui),
                 Panel::Files => {
                     if button(ui, "All actions") {
                         self.panel = Panel::Actions
                     }
                     if button(ui, "New drawing") {
-                        self.panel = Panel::New
+                        self.begin_form(Panel::New)
                     }
                     if button(ui, "Save a copy") {
                         self.export("sketchcraft")
+                    }
+                    if button(ui, "Rename drawing / Artboard settings") {
+                        self.begin_form(Panel::Artboard)
+                    }
+                    if button(ui, "View and panels") {
+                        self.panel = Panel::View
+                    }
+                    if button(ui, "Help and licenses") {
+                        self.panel = Panel::Guide
                     }
                     if button(ui, "Open Alpine Lake") {
                         self.replace(Document::sample())
                     }
                     ui.separator();
                     ui.checkbox(&mut self.place, "Place as one image");
+                    #[cfg(target_os = "android")]
+                    if ui.button(format!("PDF page  {}", self.pdf_page)).clicked() {
+                        self.drafts.field = Some((super::controls::Field::Page, false))
+                    }
+                    #[cfg(not(target_os = "android"))]
                     ui.add(
                         egui::DragValue::new(&mut self.pdf_page)
                             .range(1..=100000)
@@ -1049,7 +1109,21 @@ impl Editor {
             }
             ui.separator();
             ui.label(&self.status);
-            if button(ui, "Done") {
+            if button(
+                ui,
+                if matches!(
+                    which,
+                    Panel::New
+                        | Panel::Artboard
+                        | Panel::Color
+                        | Panel::RenameLayer
+                        | Panel::SaveBrush
+                ) {
+                    "Cancel"
+                } else {
+                    "Done"
+                },
+            ) {
                 self.panel = Panel::None
             }
         });

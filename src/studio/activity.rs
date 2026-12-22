@@ -35,6 +35,7 @@ fn media(app: &AndroidApp) -> jni::errors::Result<PathBuf> {
     })
 }
 mod documents;
+mod keyboard;
 mod predictor;
 use predictor::Predictor;
 fn input(app: &AndroidApp, editor: &mut Editor, scale: f32, predictor: &mut Predictor, api: i32) {
@@ -131,6 +132,47 @@ fn input(app: &AndroidApp, editor: &mut Editor, scale: f32, predictor: &mut Pred
             }
             InputStatus::Handled
         }
+        InputEvent::KeyEvent(k) => {
+            let key = match k.key_code() {
+                Keycode::Space => "space",
+                Keycode::Enter => "enter",
+                Keycode::Tab => "tab",
+                Keycode::ForwardDel | Keycode::Del => "delete",
+                Keycode::Escape => "escape",
+                Keycode::Keycode0 => "0",
+                Keycode::A => "a",
+                Keycode::B => "b",
+                Keycode::C => "c",
+                Keycode::E => "e",
+                Keycode::F => "f",
+                Keycode::H => "h",
+                Keycode::I => "i",
+                Keycode::L => "l",
+                Keycode::N => "n",
+                Keycode::O => "o",
+                Keycode::P => "p",
+                Keycode::Q => "q",
+                Keycode::R => "r",
+                Keycode::S => "s",
+                Keycode::V => "v",
+                Keycode::Y => "y",
+                Keycode::Z => "z",
+                _ => return InputStatus::Unhandled,
+            };
+            if k.action() == KeyAction::Up && key == "space" {
+                editor.space_pan = false;
+                return InputStatus::Handled;
+            }
+            let mods = k.meta_state();
+            if k.action() == KeyAction::Down
+                && k.repeat_count() == 0
+                && editor.shortcut(key, mods.ctrl_on() || mods.meta_on(), mods.shift_on())
+            {
+                InputStatus::Handled
+            } else {
+                InputStatus::Unhandled
+            }
+        }
         _ => InputStatus::Unhandled,
     }) {}
 }
@@ -143,10 +185,16 @@ fn android_main(app: AndroidApp) {
         .expect("App data directory");
     let _ = std::fs::create_dir_all(&dir);
     let mut editor = Editor::new(dir);
+    if let Some(mut file) = app.asset_manager().open(c"licenses.txt") {
+        use std::io::Read;
+        let _ = file.read_to_string(&mut editor.drafts.licenses);
+    }
     let start = Instant::now();
     let mut predictor = Predictor::default();
     let api = app.config().sdk_version();
     let mut display = None;
+    let mut gpu_failed = false;
+    let mut cpu: Option<super::software::Software> = None;
     let mut active = false;
     let mut running = true;
     let mut redraw = true;
@@ -155,7 +203,7 @@ fn android_main(app: AndroidApp) {
         let scale = app.config().density().unwrap_or(160).clamp(120, 640) as f32 / 160.;
         let timeout = if active && redraw {
             Some(Duration::from_millis(1))
-        } else if active && editor.timed() {
+        } else if active && (editor.timed() || editor.drafts.field.is_some()) {
             Some(Duration::from_millis(32))
         } else if active && editor.dirty {
             Some(Duration::from_millis(125))
@@ -169,6 +217,7 @@ fn android_main(app: AndroidApp) {
                     MainEvent::InitWindow { .. } => init = true,
                     MainEvent::TerminateWindow { .. } => {
                         display = None;
+                        cpu = None;
                         init = false;
                         predictor.reset();
                         editor.interrupt()
@@ -184,6 +233,7 @@ fn android_main(app: AndroidApp) {
                     MainEvent::Destroy => {
                         running = false;
                         display = None;
+                        cpu = None;
                         init = false;
                         editor.save()
                     }
@@ -202,7 +252,13 @@ fn android_main(app: AndroidApp) {
         redraw |= editor.tick(start.elapsed().as_secs_f64());
         redraw |= editor.autosave();
         if active && running {
-            redraw |= documents::poll(&app, &mut editor);
+            editor.device_dark = app.config().ui_mode_night()
+                == android_activity::ndk::configuration::UiModeNight::Yes;
+            if editor.drafts.field.is_some() {
+                redraw |= keyboard::poll(&app, &mut editor);
+            } else {
+                redraw |= documents::poll(&app, &mut editor);
+            }
         }
         if !active || !running || !redraw {
             continue;
@@ -216,13 +272,35 @@ fn android_main(app: AndroidApp) {
             redraw = false;
             continue;
         }
-        if init || display.is_none() {
-            match Display::new(window, w, h) {
-                Ok(d) => display = Some(d),
+        if init || (display.is_none() && cpu.is_none()) {
+            display = None;
+            cpu = None;
+            if !editor.workspace.software && !gpu_failed {
+                match Display::new(window.clone(), w, h) {
+                    Ok(d) => {
+                        display = Some(d);
+                        editor.renderer_name = "Vulkan · wgpu"
+                    }
+                    Err(e) => {
+                        eprintln!("Vulkan initialization failed: {e}");
+                        editor.status = "Using software renderer".into();
+                    }
+                }
+            }
+            if display.is_none() {
+                use android_activity::ndk::hardware_buffer_format::HardwareBufferFormat;
+                let _ =
+                    window.set_buffers_geometry(0, 0, Some(HardwareBufferFormat::R8G8B8A8_UNORM));
+                editor.renderer_name = "Software · CPU";
+                cpu = Some(Default::default());
+            }
+        }
+        if let Some(software) = &mut cpu {
+            match software.present(&window, &mut editor, scale) {
+                Ok(again) => redraw = again,
                 Err(e) => {
-                    eprintln!("Vulkan initialization failed: {e}");
-                    redraw = false;
-                    continue;
+                    eprintln!("Software presentation failed: {e}");
+                    redraw = false
                 }
             }
         }
@@ -232,7 +310,9 @@ fn android_main(app: AndroidApp) {
                 Err(e) => {
                     eprintln!("Presentation failed: {e}");
                     display = None;
-                    redraw = false
+                    gpu_failed = true;
+                    editor.status = "Switched to software rendering".into();
+                    redraw = true
                 }
             }
         }

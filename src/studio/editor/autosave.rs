@@ -19,6 +19,7 @@ fn persist(dir: &Path, prefs: Preferences, doc: Option<&Document>, preserve: boo
 impl Editor {
     fn preferences(&self) -> Preferences {
         Preferences {
+            workspace: self.workspace.clone(),
             dark: self.dark,
             finger_ink: self.finger_ink,
             pressure: self.pressure,

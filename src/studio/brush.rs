@@ -1,5 +1,5 @@
 use super::{
-    editor::Editor,
+    editor::{Editor, Panel},
     files,
     model::{rgb, Mark},
 };
@@ -25,6 +25,7 @@ pub struct Library {
     pub current: Brush,
     presets: Vec<Brush>,
     saved: Vec<Brush>,
+    preview: Option<(String, egui::TextureHandle, egui::Context)>,
 }
 impl Library {
     pub fn new(dir: &Path) -> Self {
@@ -34,6 +35,7 @@ impl Library {
             current: presets[0].clone(),
             presets,
             saved: vec![],
+            preview: None,
         };
         let _ = l.read(&dir.join(".custom.skbrushes"));
         l
@@ -75,6 +77,75 @@ impl Library {
         self.saved = next;
         Ok(n)
     }
+    pub fn suggest_name(&self) -> String {
+        (1..=25)
+            .map(|i| format!("Custom {i}"))
+            .find(|n| !self.saved.iter().any(|b| b.name.eq_ignore_ascii_case(n)))
+            .unwrap()
+    }
+    pub fn save_copy(&mut self, name: &str, width: f64, dir: &Path) -> Result<()> {
+        let name = name.trim();
+        if self.saved.len() >= 24 {
+            return Err("Library limit is 24".into());
+        }
+        if name.is_empty()
+            || name.encode_utf16().count() > 30
+            || self
+                .saved
+                .iter()
+                .chain(&self.presets)
+                .any(|b| b.name.eq_ignore_ascii_case(name))
+        {
+            return Err("Use a unique brush name up to 30 characters".into());
+        }
+        let mut b = self.current.clone();
+        b.width = width.round().clamp(1., 128.) as u8;
+        b.name = name.into();
+        self.saved.push(b.clone());
+        if let Err(e) = self.persist(dir) {
+            self.saved.pop();
+            return Err(e);
+        }
+        self.current = b;
+        Ok(())
+    }
+    pub fn delete_current(&mut self, dir: &Path) -> Result<()> {
+        let index = self
+            .saved
+            .iter()
+            .position(|b| b.name == self.current.name)
+            .ok_or("Choose a custom preset")?;
+        let removed = self.saved.remove(index);
+        if let Err(e) = self.persist(dir) {
+            self.saved.insert(index, removed);
+            return Err(e);
+        }
+        self.current = self.presets[0].clone();
+        Ok(())
+    }
+    pub fn load_mark(&mut self, m: &Mark) {
+        if !matches!(m.kind.as_str(), "paint" | "soft") || m.points.is_empty() {
+            return;
+        }
+        let mut b = self.presets[0].clone();
+        b.name = m
+            .extra
+            .get("brushName")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Stroke")
+            .into();
+        b.width = m.width.unwrap_or(32.).clamp(1., 128.) as u8;
+        if let Some(tip) = m
+            .extra
+            .get("tip")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+        {
+            b.tip = tip
+        } else if m.kind == "soft" {
+            b.tip.hardness = 5
+        }
+        self.current = b
+    }
     fn bytes(&self) -> Result<Vec<u8>> {
         serde_json::to_vec(&Pack {
             version: 1,
@@ -115,19 +186,62 @@ impl Library {
 }
 impl Editor {
     pub(super) fn brush_ui(&mut self, ui: &mut Ui) {
-        ui.heading("Brush studio");
+        let key = format!(
+            "{}:{}:{}",
+            serde_json::to_string(&self.library.current).unwrap_or_default(),
+            self.width,
+            self.hex()
+        );
+        if self
+            .library
+            .preview
+            .as_ref()
+            .is_none_or(|(old, _, ctx)| *old != key || ctx != ui.ctx())
+        {
+            let points = (0..=36)
+                .map(|i| {
+                    let t = i as f64 / 36.;
+                    [
+                        40. + t * 272.,
+                        55. + 18. * (std::f64::consts::TAU * t).sin(),
+                        0.1 + 0.9 * (std::f64::consts::PI * t).sin(),
+                        0.,
+                        0.,
+                        i as f64 * 7.,
+                    ]
+                })
+                .collect();
+            if let Ok(mark) = self
+                .library
+                .paint(points, &self.hex(), self.width.min(80.), 1., 0.)
+            {
+                let mut doc = super::model::Document::blank("Preview", 352, 110);
+                if self.color.iter().map(|v| *v as usize).sum::<usize>() > 420 {
+                    doc.paper = "#242e34".into()
+                }
+                doc.layer(0).items.push(std::sync::Arc::new(mark));
+                if let Ok(img) = super::raster::render(&doc, true) {
+                    let tex = ui.ctx().load_texture(
+                        "brush preview",
+                        egui::ColorImage::from_rgba_unmultiplied([352, 110], &img),
+                        Default::default(),
+                    );
+                    self.library.preview = Some((key, tex, ui.ctx().clone()));
+                }
+            }
+        }
+        if let Some((_, preview, _)) = &self.library.preview {
+            ui.image((preview.id(), egui::vec2(288., 90.)));
+        }
+
         ui.horizontal_wrapped(|ui| {
             for b in self.library.presets.iter().chain(&self.library.saved) {
                 if ui
-                    .selectable_label(
-                        self.tool == "paint" && b.name == self.library.current.name,
-                        &b.name,
-                    )
+                    .selectable_label(b.name == self.library.current.name, &b.name)
                     .clicked()
                 {
                     self.library.current = b.clone();
                     self.width = b.width as f64;
-                    self.tool = "paint"
                 }
             }
         });
@@ -161,20 +275,19 @@ impl Editor {
                 self.width = self.width.round().clamp(1., 128.);
                 self.tool("paint")
             }
-            if ui.button("Save copy").clicked() && self.library.saved.len() < 24 {
-                let mut b = self.library.current.clone();
-                b.width = self.width.round().clamp(1., 128.) as u8;
-                b.name = (1..=25)
-                    .map(|i| format!("Custom {i}"))
-                    .find(|name| !self.library.saved.iter().any(|s| s.name == *name))
-                    .unwrap();
-                self.library.saved.push(b.clone());
-                self.library.current = b;
-                self.status = self
-                    .library
-                    .persist(&self.dir)
-                    .map(|_| "Brush saved".into())
-                    .unwrap_or_else(|e| e)
+            if ui.button("Save copy").clicked() {
+                self.begin_form(Panel::SaveBrush)
+            }
+            if self
+                .library
+                .saved
+                .iter()
+                .any(|b| b.name == self.library.current.name)
+                && ui.button("Delete preset").clicked()
+            {
+                if let Err(e) = self.library.delete_current(&self.dir) {
+                    self.status = e
+                }
             }
             if !self.library.saved.is_empty() && ui.button("Export brushes").clicked() {
                 let pack = self.library.bytes();
@@ -183,7 +296,7 @@ impl Editor {
             if let Some(m) = self
                 .state
                 .selection()
-                .filter(|m| m.kind == "paint" && !m.points.is_empty())
+                .filter(|m| matches!(m.kind.as_str(), "paint" | "soft") && !m.points.is_empty())
             {
                 if ui.button("Update stroke").clicked() {
                     match self.library.paint(

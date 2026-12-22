@@ -190,6 +190,10 @@ impl Display {
                 let view = frame.texture.create_view(&Default::default());
                 let again = self.composite.render(editor, &view, scale)?;
                 self.composite.gpu.queue.present(frame);
+                #[cfg(target_os = "android")]
+                if let Some(issue) = &self.composite.render_issue {
+                    return Err(issue.clone());
+                }
                 Ok(again)
             }
             Outdated => {

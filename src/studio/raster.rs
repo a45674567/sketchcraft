@@ -4,7 +4,7 @@ use crate::Result;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use image::RgbaImage;
 use tiny_skia::*;
-use vello_gpu::kurbo::{BezPath, PathEl};
+use vello_gpu::kurbo::{Affine, BezPath, PathEl};
 
 fn canvas(d: &Document) -> Result<Pixmap> {
     if d.width as u64 * d.height as u64 > 16_777_216 {
@@ -12,9 +12,12 @@ fn canvas(d: &Document) -> Result<Pixmap> {
     }
     Pixmap::new(d.width, d.height).ok_or_else(|| "Invalid dimensions".into())
 }
-fn mark(p: &mut Pixmap, m: &Mark) -> Result<()> {
-    let [a, b, c, d, e, f] = m.transform().as_coeffs().map(|x| x as f32);
-    let t = Transform::from_row(a, b, c, d, e, f);
+fn transform(matrix: Affine) -> Transform {
+    let [a, b, c, d, e, f] = matrix.as_coeffs().map(|x| x as f32);
+    Transform::from_row(a, b, c, d, e, f)
+}
+fn mark(p: &mut Pixmap, m: &Mark, camera: Affine) -> Result<()> {
+    let t = transform(camera * m.transform());
     let blend_mode = if matches!(m.kind.as_str(), "erase" | "maskRestore") {
         BlendMode::DestinationOut
     } else {
@@ -100,14 +103,33 @@ fn mark(p: &mut Pixmap, m: &Mark) -> Result<()> {
     Ok(())
 }
 pub fn layer(d: &Document, l: &Layer) -> Result<Pixmap> {
+    layer_at(d, l, Affine::IDENTITY)
+}
+fn layer_at(d: &Document, l: &Layer, camera: Affine) -> Result<Pixmap> {
     let mut p = canvas(d)?;
-    for m in l.items.iter().filter(|m| !m.mask()) {
-        mark(&mut p, m)?
+    let bounds = camera
+        .inverse()
+        .transform_rect_bbox(vello_gpu::kurbo::Rect::new(
+            0.,
+            0.,
+            d.width as f64,
+            d.height as f64,
+        ));
+    for m in l
+        .items
+        .iter()
+        .filter(|m| !m.mask() && m.rect().overlaps(bounds))
+    {
+        mark(&mut p, m, camera)?
     }
     if !l.mask_off && l.items.iter().any(|m| m.mask()) {
         let mut mask = canvas(d)?;
-        for m in l.items.iter().filter(|m| m.mask()) {
-            mark(&mut mask, m)?
+        for m in l
+            .items
+            .iter()
+            .filter(|m| m.mask() && m.rect().overlaps(bounds))
+        {
+            mark(&mut mask, m, camera)?
         }
         p.draw_pixmap(
             0,
@@ -132,13 +154,40 @@ pub fn rgba(p: Pixmap) -> RgbaImage {
     img
 }
 pub fn render(d: &Document, paper: bool) -> Result<RgbaImage> {
-    let mut page = canvas(d)?;
+    Ok(rgba(composite(
+        d,
+        paper,
+        Affine::IDENTITY,
+        [d.width, d.height],
+        None,
+    )?))
+}
+pub(super) fn composite(
+    d: &Document,
+    paper: bool,
+    camera: Affine,
+    size: [u32; 2],
+    dark: Option<bool>,
+) -> Result<Pixmap> {
+    let screen = Document::blank("", size[0], size[1]);
+    let mut page = canvas(&screen)?;
+    let board =
+        Rect::from_xywh(0., 0., d.width as f32, d.height as f32).ok_or("Invalid paper size")?;
+    if let Some(night) = dark {
+        page.fill(if night {
+            Color::from_rgba8(21, 25, 29, 255)
+        } else {
+            Color::from_rgba8(241, 242, 238, 255)
+        })
+    }
     if paper {
         let [r, g, b] = rgb(&d.paper)?;
-        page.fill(Color::from_rgba8(r, g, b, 255))
+        let mut base = Paint::default();
+        base.set_color_rgba8(r, g, b, 255);
+        page.fill_rect(board, &base, transform(camera), None)
     }
     for l in d.layers.iter().rev().filter(|l| !l.off && l.opacity > 0.) {
-        let pix = layer(d, l)?;
+        let pix = layer_at(&screen, l, camera)?;
         let blend_mode = match l.blend.as_str() {
             "multiply" => BlendMode::Multiply,
             "screen" => BlendMode::Screen,
@@ -181,14 +230,9 @@ pub fn render(d: &Document, paper: bool) -> Result<RgbaImage> {
             blend_mode: BlendMode::Overlay,
             ..Default::default()
         };
-        page.fill_rect(
-            Rect::from_xywh(0., 0., d.width as f32, d.height as f32).unwrap(),
-            &paint,
-            Transform::identity(),
-            None,
-        )
+        page.fill_rect(board, &paint, transform(camera), None)
     }
-    Ok(rgba(page))
+    Ok(page)
 }
 pub fn flood(d: &Document, l: &Layer, x: u32, y: u32, col: [u8; 3], alpha: f64) -> Result<Mark> {
     let p = layer(d, l)?;

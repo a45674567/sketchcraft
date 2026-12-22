@@ -11,6 +11,7 @@ pub enum Panel {
     Files,
     Export,
     Brush,
+    Studio,
     Quick,
     Actions,
     Snap,
@@ -19,6 +20,12 @@ pub enum Panel {
     Layers,
     Color,
     New,
+    Artboard,
+    RenameLayer,
+    SaveBrush,
+    View,
+    Guide,
+    Licenses,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -72,6 +79,8 @@ enum Drag {
     Pick(bool),
 }
 mod autosave;
+mod commands;
+pub use commands::Workspace;
 mod gestures;
 mod prediction;
 mod snapping;
@@ -121,6 +130,11 @@ pub struct Editor {
     pub offset: Vec2,
     pub stage: Rect,
     pub dark: bool,
+    pub device_dark: bool,
+    pub renderer_name: &'static str,
+    pub space_pan: bool,
+    pub workspace: Workspace,
+    pub(super) drafts: super::controls::Drafts,
     pub panels: bool,
     pub panel: Panel,
     pub status: String,
@@ -152,6 +166,8 @@ pub struct Editor {
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Preferences {
+    #[serde(default)]
+    workspace: Workspace,
     dark: bool,
     finger_ink: bool,
     pressure: f64,
@@ -222,6 +238,14 @@ impl Editor {
             offset: Vec2::ZERO,
             stage: Rect::ZERO,
             dark: false,
+            device_dark: false,
+            renderer_name: "Vulkan · wgpu",
+            space_pan: false,
+            workspace: Workspace {
+                device_theme: true,
+                ..Default::default()
+            },
+            drafts: Default::default(),
             panels: true,
             panel: Panel::None,
             status,
@@ -257,6 +281,7 @@ impl Editor {
             .and_then(|b| serde_json::from_slice::<Preferences>(&b).ok())
         {
             editor.dark = p.dark;
+            editor.workspace = p.workspace;
             editor.finger_ink = p.finger_ink;
             editor.pressure = p.pressure.clamp(0.45, 2.);
             editor.recognize = p.recognize;
@@ -379,6 +404,11 @@ impl Editor {
         self.changed();
     }
     pub fn undo(&mut self, redo: bool) {
+        if !redo && self.tool == "curve" && self.first.len() == 1 {
+            self.first.clear();
+            self.cancel();
+            return;
+        }
         let (from, to) = if redo {
             (&mut self.redo, &mut self.history)
         } else {
@@ -387,6 +417,17 @@ impl Editor {
         if let Some(prev) = from.pop() {
             to.push(std::mem::replace(&mut self.state, prev));
             self.changed();
+            if self.tool == "curve" {
+                if self
+                    .state
+                    .selection()
+                    .is_some_and(|m| m.kind == "curve" && !m.closed)
+                {
+                    self.extend_curve()
+                } else {
+                    self.state.selected = None
+                }
+            }
         }
     }
     pub fn writable(&mut self) -> bool {
@@ -454,6 +495,21 @@ impl Editor {
             }
         }
     }
+    pub fn extend_curve(&mut self) {
+        if !self.writable() {
+            return;
+        }
+        if let Some(m) = self
+            .state
+            .selection()
+            .filter(|m| m.kind == "curve" && !m.closed)
+        {
+            self.first = m.nodes.clone();
+            self.tool = "curve";
+            self.node = self.first.len() - 1;
+            self.panel = Panel::None
+        }
+    }
     pub fn close_curve(&mut self) {
         if self.first.len() >= 3 {
             if let Some(mut m) = self.state.selection().cloned() {
@@ -473,7 +529,9 @@ impl Editor {
             self.drag = Some(Drag::View(p, world, self.zoom, self.angle));
             return Ok(());
         }
-        let t = if eraser {
+        let t = if self.space_pan {
+            "hand"
+        } else if eraser {
             self.temporary_erase = true;
             "erase"
         } else if barrel {
@@ -521,8 +579,11 @@ impl Editor {
             }
             return Ok(());
         }
-        if !self.writable() {
+        if t != "select" && !self.writable() {
             return Ok(());
+        }
+        if t.starts_with("mask") && self.state.current().mask_off {
+            return Err("Enable this layer’s mask first".into());
         }
         if t == "select" {
             if let Some(m) = self
@@ -541,24 +602,30 @@ impl Editor {
                     }
                 }
             }
-            let i = self.state.layer;
-            let hit = self
-                .viewport
-                .hit(i, &self.state.doc.layers[i], world, 5. / self.zoom);
-            self.state.selected = hit;
-            self.node = 0;
-            if hit.is_some() {
+            self.select_at(world);
+            if self.state.selected.is_some() {
                 self.drag = Some(Drag::Move(world, Vec2::ZERO))
             }
         } else if t == "curve" {
+            let transform = if self.first.len() >= 2 {
+                self.state
+                    .selection()
+                    .map_or(Affine::IDENTITY, Mark::transform)
+            } else {
+                Affine::IDENTITY
+            };
             if self.first.len() >= 3
-                && Point::new(self.first[0].p[0], self.first[0].p[1]).distance(world) * self.zoom
+                && (transform * Point::new(self.first[0].p[0], self.first[0].p[1])).distance(world)
+                    * self.zoom
                     < 10.
             {
                 self.close_curve()
+            } else if self.first.len() >= 4096 {
+                return Err("Curve limit reached".into());
             } else {
-                let target = self.magnet(world, self.state.selection().map(|m| m.id));
-                self.drag = Some(Drag::Curve(Node::corner([target.x, target.y]), world))
+                let target =
+                    transform.inverse() * self.magnet(world, self.state.selection().map(|m| m.id));
+                self.drag = Some(Drag::Curve(Node::corner([target.x, target.y]), world));
             }
         } else {
             let mut a = s;
@@ -648,16 +715,24 @@ impl Editor {
                 }
             }
             Drag::Curve(node, down) => {
-                let delta = world - *down;
-                if delta.hypot() * self.zoom > 2. {
+                let original = self
+                    .state
+                    .selection()
+                    .filter(|m| self.first.len() >= 2 && m.kind == "curve");
+                let delta = (world - *down) / original.map_or(1., |m| m.scale);
+                if world.distance(*down) * self.zoom > 2. {
                     node.smooth = true;
                     node.drag(2, [node.p[0] + delta.x, node.p[1] + delta.y])
+                } else {
+                    *node = Node::corner(node.p)
                 }
-                if finish {
-                    let mut nodes = self.first.clone();
-                    nodes.push(node.clone());
-                    if nodes.len() >= 2 {
-                        let mut m = Mark::stroke(
+                let mut nodes = self.first.clone();
+                nodes.push(node.clone());
+                if nodes.len() >= 2 {
+                    let mut m = if let Some(existing) = original {
+                        existing.clone()
+                    } else {
+                        let mut new = Mark::stroke(
                             "ink",
                             vec![s],
                             &self.hex(),
@@ -666,16 +741,22 @@ impl Editor {
                             0.,
                             0.,
                         )?;
-                        m.kind = "curve".into();
-                        m.points.clear();
-                        m.nodes = nodes.clone();
-                        m.curve()?;
-                        if self.first.len() == 1 {
-                            self.append(m)
-                        } else {
-                            self.update(m)
-                        }
+                        new.kind = "curve".into();
+                        new.points.clear();
+                        new
+                    };
+                    m.nodes = nodes.clone();
+                    m.curve()?;
+                    if !finish {
+                        self.preview = Some(m)
+                    } else if self.first.len() == 1 {
+                        self.append(m)
+                    } else {
+                        self.update(m)
                     }
+                }
+                if finish {
+                    self.node = nodes.len() - 1;
                     self.first = nodes;
                 }
             }
@@ -765,6 +846,7 @@ impl Editor {
         Ok(())
     }
     pub fn interrupt(&mut self) {
+        self.space_pan = false;
         if self.panel == Panel::Quick {
             self.panel = Panel::None
         }
@@ -924,6 +1006,58 @@ impl Editor {
             self.cancel()
         }
     }
+    pub(super) fn preview_document(&self) -> Document {
+        let mut doc = self.state.doc.clone();
+        let layer = self.state.layer;
+        if self.state.selected.is_none() {
+            if let Some(next) = &self.preview {
+                doc.layer(layer).items.push(Arc::new(next.clone()))
+            }
+        }
+        if let Some(j) = self.state.selected {
+            if let Some(next) = &self.preview {
+                doc.layer(layer).items[j] = Arc::new(next.clone());
+            } else if self.move_delta() != Vec2::ZERO {
+                let mark = Arc::make_mut(&mut doc.layer(layer).items[j]);
+                mark.x += self.move_delta().x;
+                mark.y += self.move_delta().y;
+            }
+        }
+        if let Some(Drag::Ink(kind, raw)) = &self.drag {
+            if matches!(*kind, "lasso" | "smudge") {
+                return doc;
+            }
+            let mut points = raw.clone();
+            if let Some(tail) = self.prediction() {
+                points.push(tail)
+            }
+            if matches!(*kind, "rect" | "ellipse" | "line") {
+                points = self.fit_shape(kind, &points).to_vec()
+            }
+            let width = if self.temporary_erase {
+                38.
+            } else {
+                self.width
+            };
+            let alpha = if self.temporary_erase {
+                1.
+            } else if *kind == "marker" {
+                self.alpha * 0.4
+            } else {
+                self.alpha
+            };
+            let m = if *kind == "paint" {
+                self.library
+                    .paint(points, &self.hex(), width, alpha, self.smoothing)
+            } else {
+                Mark::stroke(kind, points, &self.hex(), width, alpha, self.smoothing, 0.)
+            };
+            if let Ok(m) = m {
+                doc.layer(layer).items.push(Arc::new(m))
+            }
+        }
+        doc
+    }
     pub(super) fn move_delta(&self) -> Vec2 {
         match self.drag {
             Some(Drag::Move(_, delta)) => delta,
@@ -969,6 +1103,14 @@ impl Editor {
                     }
                     if !renderer.resident(m.id) {
                         add.push((m.id, m.object()))
+                    }
+                }
+            }
+            if i == self.state.layer && self.state.selected.is_none() {
+                if let Some(next) = &self.preview {
+                    layer.ids.push(next.id);
+                    if !renderer.resident(next.id) {
+                        add.push((next.id, next.object()))
                     }
                 }
             }

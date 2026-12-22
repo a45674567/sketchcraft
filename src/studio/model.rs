@@ -223,11 +223,49 @@ impl Mark {
         m.points = points;
         Ok(m)
     }
+    pub(crate) fn covers(&self, p: Point) -> bool {
+        let q = self.transform().inverse() * p;
+        if let Some(d) = &self.d {
+            return BezPath::from_svg(d).is_ok_and(|path| path.winding(q) != 0);
+        }
+        self.tiles.iter().any(|(x, y, encoded)| {
+            let (u, v) = (q.x - x, q.y - y);
+            if u < 0. || v < 0. {
+                return false;
+            }
+            let Ok(bytes) = STANDARD.decode(encoded) else {
+                return false;
+            };
+            let Ok(mut decoder) = png::Decoder::new(bytes.as_slice()).read_info() else {
+                return false;
+            };
+            let (w, h) = decoder.info().size();
+            if u >= w as f64 || v >= h as f64 {
+                return false;
+            }
+            if decoder.info().color_type == png::ColorType::Rgb {
+                return true;
+            }
+            for _ in 0..v as u32 {
+                if !matches!(decoder.next_row(), Ok(Some(_))) {
+                    return false;
+                }
+            }
+            decoder
+                .next_row()
+                .ok()
+                .flatten()
+                .and_then(|row| row.data().get(u as usize * 4 + 3).copied())
+                .is_some_and(|a| a > 0)
+        })
+    }
     pub fn hit(&self, p: Point, r: f64) -> bool {
         if self.mask() || self.kind == "erase" || !self.rect().inflate(r, r).contains(p) {
             return false;
         }
-        let Some(d) = &self.d else { return true };
+        let Some(d) = &self.d else {
+            return self.covers(p);
+        };
         let Ok(path) = BezPath::from_svg(d) else {
             return false;
         };
@@ -478,6 +516,35 @@ impl Mark {
         self.kind = "curve".into();
         self.points.clear();
         self.curve()
+    }
+    pub(super) fn toggle_smooth(&mut self, i: usize) {
+        if self.nodes[i].smooth {
+            self.nodes[i].smooth = false;
+            return;
+        }
+        let n = self.nodes.len();
+        let a = if i > 0 {
+            i - 1
+        } else if self.closed {
+            n - 1
+        } else {
+            0
+        };
+        let b = if i + 1 < n {
+            i + 1
+        } else if self.closed {
+            0
+        } else {
+            i
+        };
+        let divisor = if i == a || i == b { 3. } else { 6. };
+        for k in 0..2 {
+            let delta = (self.nodes[b].p[k] - self.nodes[a].p[k]) / divisor;
+            let node = &mut self.nodes[i];
+            node.smooth = true;
+            node.a[k] = node.p[k] - delta;
+            node.b[k] = node.p[k] + delta;
+        }
     }
     pub fn split(&mut self, i: usize) -> Result<()> {
         if i >= self.nodes.len() || i + 1 == self.nodes.len() && !self.closed {

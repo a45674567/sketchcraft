@@ -135,6 +135,7 @@ fn native_frame() {
     }
     assert_eq!(editor.panel, sketchcraft::studio::editor::Panel::Export);
     editor.panel = sketchcraft::studio::editor::Panel::Brush;
+    editor.workspace.device_theme = false;
     editor.dark = true;
     for _ in 0..3 {
         editor.time += 0.12;
@@ -750,4 +751,231 @@ fn late_import_preserves_edits_and_placing_can_be_undone() {
     assert_eq!(e.state.doc.name, "Source");
     assert_eq!(e.state.doc.layers.len(), 2);
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn document_and_layer_edits_keep_marks_and_history() {
+    let mut e = editor();
+    stroke(&mut e, "line", &[(20., 50.), (380., 50.)]);
+    let original = e.state.selection().unwrap().id;
+    e.set_artboard("New name", [64, 80], "#ff8800", true)
+        .unwrap();
+    assert_eq!(e.state.current().items[0].id, original);
+    assert!(e.set_artboard("bad", [0, 80], "#000000", false).is_err());
+    e.rename_layer("Notes").unwrap();
+    e.duplicate_layer();
+    assert_eq!(e.state.current().name, "Notes copy");
+    assert_ne!(e.state.current().items[0].id, original);
+    let doc = files::unpack(&files::pack(&e.state.doc).unwrap()).unwrap();
+    assert_eq!(doc.name, "New name");
+    assert_eq!(doc.paper, "#ff8800");
+    assert!(doc.grain);
+    assert_eq!(doc.layers[1].items[0].points[1][0], 380.);
+    for _ in 0..3 {
+        e.undo(false)
+    }
+    assert_eq!(e.state.doc.name, "Ink");
+    assert_eq!(e.state.doc.width, 400);
+}
+#[test]
+fn topmost_visible_selection_and_masks() {
+    let mut e = editor();
+    let p = vello_gpu::kurbo::Point::new(100., 70.);
+    stroke(&mut e, "line", &[(20., 70.), (180., 70.)]);
+    e.duplicate_layer();
+    e.width = 35.;
+    stroke(&mut e, "maskHide", &[(90., 70.), (115., 70.)]);
+    e.tool("select");
+    e.select_at(p);
+    assert_eq!(e.state.layer, 1);
+    assert!(e.state.selection().is_some());
+    e.state.layer = 0;
+    e.clear_layer(false);
+    assert!(e.state.current().items.iter().all(|m| m.mask()));
+    e.undo(false);
+    e.clear_layer(true);
+    assert_eq!(e.state.current().items.len(), 1);
+    e.select_at(p);
+    assert_eq!(e.state.layer, 0);
+    e.width = 33.;
+    stroke(&mut e, "erase", &[(90., 70.), (115., 70.)]);
+    e.select_at(p);
+    assert_eq!(e.state.layer, 1);
+    e.undo(false);
+    e.change(|s| s.doc.layer(0).locked = true);
+    e.select_at(p);
+    assert_eq!(e.state.layer, 1);
+    let transparent = image::RgbaImage::new(32, 32);
+    let mark = files::image_mark(&transparent, 88., 56.).unwrap();
+    assert!(!mark.hit(p, 1.));
+}
+#[test]
+fn style_changes_preserve_curve_and_pencil_geometry() {
+    let mut e = editor();
+    stroke(&mut e, "pencil", &[(30., 30.), (100., 70.)]);
+    e.tool("select");
+    let m = e.state.selection().unwrap().clone();
+    e.width = 24.;
+    e.apply_color([15, 200, 25]);
+    e.apply_style().unwrap();
+    let after = e.state.selection().unwrap();
+    assert_eq!(after.color, "#0fc819");
+    assert_eq!(after.width, Some(24.));
+    assert_eq!(after.seed, m.seed);
+    assert_eq!(after.points, m.points);
+    assert_ne!(after.d, m.d);
+    stroke(&mut e, "line", &[(30., 30.), (100., 70.)]);
+    let mut curve = e.state.selection().unwrap().clone();
+    curve.convert_shape().unwrap();
+    e.update(curve);
+    e.width = 10.;
+    e.apply_style().unwrap();
+    e.state.doc.validate().unwrap();
+    assert_eq!(e.state.selection().unwrap().width, Some(10.));
+}
+#[test]
+fn named_brush_and_palette_persistence() {
+    let dir = PathBuf::from(format!("build/settings4-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut e = Editor::new(dir.clone());
+    for r in 1..=20 {
+        e.apply_color([r, 20, 30]);
+        e.workspace.save_color(e.color)
+    }
+    e.workspace.save_color([19, 20, 30]);
+    e.workspace.left_handed = true;
+    e.workspace.hide_tools = true;
+    e.library.save_copy("Graphite", 18., &dir).unwrap();
+    assert!(e.library.save_copy("graphite", 18., &dir).is_err());
+    e.save();
+    let mut other = Editor::new(dir.clone());
+    assert!(other.workspace.left_handed && other.workspace.hide_tools);
+    assert_eq!(other.workspace.recent.len(), 8);
+    assert_eq!(other.workspace.palette.len(), 14);
+    assert_eq!(other.workspace.palette[0], [19, 20, 30]);
+    assert!(other.library.save_copy("Graphite", 18., &dir).is_err());
+    e.library.delete_current(&dir).unwrap();
+    Editor::new(dir.clone())
+        .library
+        .save_copy("Graphite", 18., &dir)
+        .unwrap();
+    std::fs::remove_dir_all(dir).unwrap()
+}
+#[test]
+fn keyboard_and_large_paper_sampling() {
+    let mut e = editor();
+    e.set_artboard("Large", [8192, 8192], "#3782af", false)
+        .unwrap();
+    assert!(e.shortcut("i", false, false));
+    contact(&mut e, Phase::Down, 0, 70., 90., 10.);
+    contact(&mut e, Phase::Up, 0, 155., 110., 30.);
+    assert_eq!(e.color, [55, 130, 175]);
+    assert!(e.shortcut("r", false, false));
+    stroke(&mut e, "rect", &[(30., 30.), (100., 70.)]);
+    e.shortcut("z", true, false);
+    assert!(e.state.current().items.is_empty());
+    e.shortcut("z", true, true);
+    assert_eq!(e.state.current().items.len(), 1);
+    e.shortcut("tab", false, false);
+    assert!(!e.panels);
+    e.shortcut("space", false, false);
+    let before = e.offset;
+    contact(&mut e, Phase::Down, 0, 70., 90., 40.);
+    contact(&mut e, Phase::Up, 0, 120., 160., 50.);
+    assert_ne!(before, e.offset);
+    assert_eq!(e.state.current().items.len(), 1);
+}
+#[test]
+fn compatibility_display_renders_and_accepts_input() {
+    use sketchcraft::studio::software::Software;
+    let mut e = editor();
+    let mut cpu = Software::default();
+    e.fit_next = true;
+    let render = |cpu: &mut Software, e: &mut Editor| {
+        e.time += 0.1;
+        cpu.render(e, 960, 600, 1.).unwrap().0
+    };
+    render(&mut cpu, &mut e);
+    let before = render(&mut cpu, &mut e);
+    assert!(before
+        .data()
+        .chunks_exact(4)
+        .any(|c| c == [14, 124, 113, 255]));
+    contact(&mut e, Phase::Down, 0, 300., 250., 20.);
+    contact(&mut e, Phase::Move, 0, 480., 250., 30.);
+    let live = render(&mut cpu, &mut e);
+    assert_ne!(before.pixel(360, 250), live.pixel(360, 250));
+    contact(&mut e, Phase::Up, 0, 500., 250., 40.);
+    let after = render(&mut cpu, &mut e);
+    assert_ne!(before.pixel(360, 250), after.pixel(360, 250));
+    e.panel = Panel::Color;
+    for _ in 0..2 {
+        render(&mut cpu, &mut e);
+    }
+    render(&mut cpu, &mut e)
+        .save_png("build/studio-cpu.png")
+        .unwrap();
+}
+
+#[test]
+fn continue_transformed_curve_with_live_preview() {
+    let mut e = editor();
+    e.tool("curve");
+    for x in [40., 120.] {
+        contact(&mut e, Phase::Down, 0, x, 50., 0.);
+        contact(&mut e, Phase::Up, 0, x, 50., 10.);
+    }
+    e.tool("select");
+    let mut mark = e.state.selection().unwrap().clone();
+    mark.scale = 1.5;
+    mark.x = 25.;
+    let first = mark.transform() * vello_gpu::kurbo::Point::new(40., 50.);
+    e.update(mark);
+    e.extend_curve();
+    contact(&mut e, Phase::Down, 0, 300., 170., 15.);
+    contact(&mut e, Phase::Move, 0, 308., 180., 20.);
+    assert_eq!(e.preview.as_ref().unwrap().nodes.len(), 3);
+    assert_eq!(e.state.selection().unwrap().nodes.len(), 2);
+    contact(&mut e, Phase::Up, 0, 308., 180., 25.);
+    let curve = e.state.selection().unwrap();
+    assert_eq!(curve.nodes.len(), 3);
+    let world = |p: [f64; 2]| curve.transform() * vello_gpu::kurbo::Point::new(p[0], p[1]);
+    assert!(world(curve.nodes[0].p).distance(first) < 0.001);
+    assert!(world(curve.nodes[2].p).distance(vello_gpu::kurbo::Point::new(300., 170.)) < 0.001);
+    e.undo(false);
+    assert_eq!(e.first.len(), 2);
+    e.undo(true);
+    assert_eq!(e.first.len(), 3);
+    e.close_curve();
+    assert!(e.state.selection().unwrap().closed);
+    e.state.doc.validate().unwrap();
+}
+
+#[test]
+fn left_handed_panels_and_brush_preview() {
+    use sketchcraft::studio::software::Software;
+    let mut e = editor();
+    e.fit_next = true;
+    let mut cpu = Software::default();
+    e.workspace.left_handed = true;
+    e.panel = Panel::Studio;
+    for _ in 0..3 {
+        e.time += 0.1;
+        cpu.render(&mut e, 1000, 760, 1.).unwrap();
+    }
+    assert!(e.stage.x0 > 200.);
+    let camera = e.camera();
+    cpu.render(&mut e, 1000, 760, 1.)
+        .unwrap()
+        .0
+        .save_png("build/studio-preset.png")
+        .unwrap();
+    e.panel = Panel::None;
+    e.workspace.hide_inspector = true;
+    for _ in 0..2 {
+        e.time += 0.1;
+        cpu.render(&mut e, 1000, 760, 1.).unwrap();
+    }
+    assert!(e.stage.x0 < 20. && e.stage.x1 < 960.);
+    assert_eq!(e.camera(), camera);
 }

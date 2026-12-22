@@ -16,3 +16,7 @@ mod shapes;
 mod photo;
 
 mod transfers;
+
+mod controls;
+
+pub mod software;

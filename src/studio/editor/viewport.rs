@@ -99,18 +99,36 @@ impl Viewport {
         }
     }
     pub(super) fn hit(&mut self, i: usize, l: &Arc<Layer>, p: Point, r: f64) -> Option<usize> {
-        let cache = self.get(i);
-        cache.sync(l);
-        match &cache.index {
-            None => l.items.iter().rposition(|m| m.hit(p, r)),
-            Some(tree) => {
-                let area = bounds(Rect::from_points(p, p).inflate(r, r));
-                tree.locate_in_envelope_intersecting(&area)
-                    .map(|e| e.0)
-                    .filter(|&j| l.items[j].hit(p, r))
-                    .max()
+        let candidates = self.visible(i, l, Rect::from_points(p, p).inflate(r, r), None);
+        if !l.mask_off {
+            let mut hidden = 0.;
+            for &j in candidates {
+                let m = &l.items[j];
+                if m.mask() && m.covers(p) {
+                    hidden *= 1. - m.alpha;
+                    if m.kind == "maskHide" {
+                        hidden += m.alpha
+                    }
+                }
+            }
+            if hidden > 0.99 {
+                return None;
             }
         }
+        for &j in candidates.iter().rev() {
+            let m = &l.items[j];
+            if m.alpha == 0. || m.mask() {
+                continue;
+            }
+            if m.kind == "erase" {
+                if m.alpha == 1. && m.covers(p) {
+                    break;
+                }
+            } else if m.hit(p, r) {
+                return Some(j);
+            }
+        }
+        None
     }
 }
 

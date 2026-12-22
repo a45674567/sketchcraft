@@ -2,11 +2,13 @@
 
 A local-first infinite sketchbook for ARM64 Android tablets. The **0.7 Rust preview** runs the editor, pen and touch input, UI, file handling and renderer in Rust. It launches through Android’s built-in NativeActivity. A Linux desktop host runs the same editor.
 
-[Download Rust Alpha 3 for Android](https://github.com/a45674567/sketchcraft/releases/download/v0.7.0-alpha.3/SketchCraft-Rust-0.7.0-alpha.3.apk) · [Build, install and use the Rust preview](docs/native.md) · [Stable 0.6.0 release](https://github.com/a45674567/sketchcraft/releases/tag/v0.6.0)
+[Download Rust Alpha 4 for Android](https://github.com/a45674567/sketchcraft/releases/download/v0.7.0-alpha.4/SketchCraft-Rust-0.7.0-alpha.4.apk) · [Build, install and use the Rust preview](docs/native.md) · [Stable 0.6.0 release](https://github.com/a45674567/sketchcraft/releases/tag/v0.6.0)
 
-The preview installs separately from 0.6.0 as **SketchCraft Rust** and updates Rust Alphas 1 and 2 in place. Tap the drawing name → **Open from Android Files** to load a project or photo from Downloads. **Place as one image** adds a reference to your current drawing. HEIC, HEIF and AVIF import uses device codecs on Android 11+. **Save a copy** and **Export** open the system destination picker. Keep an independent copy of important projects.
+The preview installs separately from 0.6.0 as **SketchCraft Rust** and updates Rust Alphas 1 through 3 in place. Tap the drawing name → **Open from Android Files** to load a project or photo from Downloads. **Place as one image** adds a reference to your current drawing. HEIC, HEIF and AVIF import uses device codecs on Android 11+. **Save a copy** and **Export** open the system destination picker. Keep an independent copy of important projects.
 
-The Vulkan editor uses a small Java NativeActivity subclass to launch Android Files and return the result to Rust. The APK contains no WebView, JavaScript or WebAssembly. Open **All actions → Pen and gestures** for S Pen prediction and shortcuts, or tap the grid icon for snapping settings.
+**Alpha 4** restores artboard editing, named brush presets, the color wheel and saved swatches, editable stroke widths, cross-layer selection and more of the 0.6.0 controls. Tap the drawing name → **View and panels** to swap sides for left-handed use, hide either panel, or follow the device theme. Open the quick wheel → **All actions** for Brush studio, the gesture guide, pen settings and snapping.
+
+Android prefers Vulkan and can fall back to software rendering. A small Java NativeActivity subclass handles Android Files and system text input. The APK contains no WebView, JavaScript or WebAssembly.
 
 ## Stable Android and browser clients · 0.6.0
 

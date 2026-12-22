@@ -15,7 +15,7 @@ mod desktop {
         application::ApplicationHandler,
         event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
         event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-        keyboard::{Key, NamedKey},
+        keyboard::{Key, ModifiersState, NamedKey},
         window::{Window, WindowId},
     };
     struct Studio {
@@ -26,6 +26,7 @@ mod desktop {
         point: Point,
         down: bool,
         erase: bool,
+        mods: ModifiersState,
     }
     impl Studio {
         fn send(&mut self, phase: Phase) {
@@ -59,6 +60,7 @@ mod desktop {
                 )
                 .expect("Window"),
             );
+            self.editor.device_dark = window.theme() == Some(winit::window::Theme::Dark);
             let s = window.inner_size();
             self.display =
                 Some(Display::new(window.clone(), s.width, s.height).expect("Vulkan display"));
@@ -120,32 +122,56 @@ mod desktop {
                         })
                     }
                 }
-                WindowEvent::KeyboardInput { event, .. }
-                    if event.state == ElementState::Pressed =>
-                {
-                    match event.logical_key {
-                        Key::Named(NamedKey::Escape) => {
-                            e.cancel();
-                            e.panel = Panel::None
+                WindowEvent::ThemeChanged(theme) => {
+                    e.device_dark = theme == winit::window::Theme::Dark
+                }
+                WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
+                WindowEvent::KeyboardInput { event, .. } => {
+                    let name = match &event.logical_key {
+                        Key::Named(NamedKey::Escape) => "escape",
+                        Key::Named(NamedKey::Space) => "space",
+                        Key::Named(NamedKey::Tab) => "tab",
+                        Key::Named(NamedKey::Enter) => "enter",
+                        Key::Named(NamedKey::Delete | NamedKey::Backspace) => "delete",
+                        Key::Character(c) => c.as_str(),
+                        _ => return,
+                    };
+                    let cmd = self.mods.control_key() || self.mods.super_key();
+                    if event.state == ElementState::Released {
+                        if name == "space" {
+                            e.space_pan = false
                         }
-                        Key::Named(NamedKey::Backspace) => {
-                            e.next_name.pop();
+                    } else if e.panel != Panel::None && name != "escape" {
+                        let code = match event.logical_key {
+                            Key::Named(NamedKey::Backspace) => Some(egui::Key::Backspace),
+                            Key::Named(NamedKey::Delete) => Some(egui::Key::Delete),
+                            Key::Named(NamedKey::Enter) => Some(egui::Key::Enter),
+                            Key::Named(NamedKey::ArrowLeft) => Some(egui::Key::ArrowLeft),
+                            Key::Named(NamedKey::ArrowRight) => Some(egui::Key::ArrowRight),
+                            _ if cmd && name == "a" => Some(egui::Key::A),
+                            _ => None,
+                        };
+                        if let Some(key) = code {
+                            for pressed in [true, false] {
+                                e.events.push(egui::Event::Key {
+                                    key,
+                                    physical_key: None,
+                                    pressed,
+                                    repeat: false,
+                                    modifiers: egui::Modifiers {
+                                        command: cmd,
+                                        shift: self.mods.shift_key(),
+                                        ..Default::default()
+                                    },
+                                })
+                            }
+                        } else if !cmd {
+                            if let Some(t) = event.text {
+                                e.events.push(egui::Event::Text(t.to_string()))
+                            }
                         }
-                        Key::Character(c) if e.panel == Panel::New => {
-                            e.events.push(egui::Event::Text(c.to_string()))
-                        }
-                        Key::Character(c) if e.panel == Panel::None => match c.as_str() {
-                            "z" => e.undo(false),
-                            "y" => e.undo(true),
-                            "0" => e.fit(),
-                            "b" => e.tool("ink"),
-                            "n" => e.tool("curve"),
-                            "v" => e.tool("select"),
-                            "e" => e.tool("erase"),
-                            "q" => e.panel = Panel::Quick,
-                            _ => (),
-                        },
-                        _ => (),
+                    } else if !event.repeat {
+                        e.shortcut(&name.to_lowercase(), cmd, self.mods.shift_key());
                     }
                 }
                 WindowEvent::DroppedFile(path) => {
@@ -196,6 +222,7 @@ mod desktop {
             point: Point::ZERO,
             down: false,
             erase: false,
+            mods: Default::default(),
         };
         EventLoop::new().unwrap().run_app(&mut studio).unwrap()
     }

@@ -31,6 +31,7 @@ with ZipFile('build/SketchCraft-Rust.apk') as z:
     assert z.testzip() is None
     assert [n for n in z.namelist() if n.endswith('.dex')] == ['classes.dex']
     dex = z.read('classes.dex')
+    assert b'editOutcome' in dex and b'Landroid/widget/EditText;' in dex
     assert b'FileActivity;' in dex and b'onActivityResult' in dex and b'WebView' not in dex
     assert not any(n.endswith(('.js','.html','.wasm','.class')) for n in z.namelist())
     lib = z.read('lib/arm64-v8a/libsketchcraft.so')

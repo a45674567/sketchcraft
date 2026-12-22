@@ -98,23 +98,29 @@ impl Fingers {
 
 pub(super) struct Picker {
     image: image::RgbaImage,
+    origin: Point,
     point: Point,
     color: Option<[u8; 3]>,
 }
 impl Editor {
     pub(super) fn begin_sample(&mut self, p: Point) -> Result<()> {
-        let image = raster::render(&self.state.doc, true)?;
         self.picker = Some(Picker {
-            image,
+            image: image::RgbaImage::new(0, 0),
+            origin: Point::ZERO,
             point: p,
             color: None,
         });
         self.sample_at(p, false);
         Ok(())
     }
-    pub(crate) fn sample_preview(&self) -> Option<(Point, [u8; 3])> {
+    pub(crate) fn sample_preview(&self) -> Option<(Point, [u8; 3], &image::RgbaImage, Point)> {
         let picker = self.picker.as_ref()?;
-        Some((picker.point, picker.color?))
+        Some((
+            picker.point,
+            picker.color?,
+            &picker.image,
+            self.camera().inverse() * picker.point - picker.origin.to_vec2(),
+        ))
     }
     pub(super) fn sample_at(&mut self, p: Point, finish: bool) {
         let q = self.camera().inverse() * p;
@@ -122,19 +128,40 @@ impl Editor {
             return;
         };
         picker.point = p;
-        picker.color = if q.x >= 0.
-            && q.y >= 0.
-            && q.x < picker.image.width() as f64
-            && q.y < picker.image.height() as f64
-        {
-            let [r, g, b, _] = picker.image.get_pixel(q.x as u32, q.y as u32).0;
-            Some([r, g, b])
-        } else {
-            None
-        };
+        picker.color = None;
+        let doc = &self.state.doc;
+        if q.x >= 0. && q.y >= 0. && q.x < doc.width as f64 && q.y < doc.height as f64 {
+            // Cache a small moving window so a swatch can be sampled even
+            // on a full 8192 x 8192 artboard with a limited memory budget.
+            if picker.image.width() == 0
+                || !(Rect::from_origin_size(picker.origin, (128., 128.)).inset(-6.)).contains(q)
+            {
+                let origin = Point::new(q.x.floor() - 64., q.y.floor() - 64.);
+                match raster::composite(
+                    doc,
+                    true,
+                    Affine::translate(-origin.to_vec2()),
+                    [128, 128],
+                    None,
+                ) {
+                    Ok(img) => {
+                        picker.origin = origin;
+                        picker.image = raster::rgba(img)
+                    }
+                    Err(e) => {
+                        self.status = e;
+                        self.picker = None;
+                        return;
+                    }
+                }
+            }
+            let px = q - picker.origin;
+            let [r, g, b, _] = picker.image.get_pixel(px.x as u32, px.y as u32).0;
+            picker.color = Some([r, g, b]);
+        }
         if finish {
             if let Some(color) = picker.color {
-                self.color = color;
+                self.apply_color(color);
                 self.status = "Color sampled".into()
             }
             self.picker = None
@@ -278,7 +305,7 @@ impl Editor {
                     match g.max {
                         2 => self.undo(false),
                         3 => self.undo(true),
-                        4 if self.pen.gestures => self.panels = !self.panels,
+                        4 if self.pen.gestures => self.toggle_panels(),
                         _ => (),
                     }
                 } else if g.moved && self.pen.gestures {
@@ -290,14 +317,7 @@ impl Editor {
                             && g.sweeps.len() == 3
                             && g.sweeps.values().all(|s| s.turns >= 2)
                         {
-                            if self.writable()
-                                && self.state.current().items.iter().any(|m| !m.mask())
-                            {
-                                self.change(|s| {
-                                    s.edit().items.retain(|m| m.mask());
-                                    s.selected = None
-                                });
-                            }
+                            self.clear_layer(false);
                         } else if g.displacement.y > 55.
                             && g.displacement.y > g.displacement.x.abs() * 1.3
                         {
