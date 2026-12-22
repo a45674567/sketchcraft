@@ -20,57 +20,57 @@ use wgpu::{Device, Queue, TextureFormat, TextureView};
 const IMAGE_LIMIT: usize = 128 * 1024 * 1024;
 const GEOMETRY_LIMIT: usize = 96 * 1024 * 1024;
 #[derive(Deserialize)]
-struct Frame {
+pub(crate) struct Frame {
     // CSS display size, top offset of the canvas, artboard size, camera matrix
-    screen: [f64; 2],
-    top: f64,
-    paper: String,
-    board: [f64; 2],
-    camera: [f64; 6],
+    pub(crate) screen: [f64; 2],
+    pub(crate) top: f64,
+    pub(crate) paper: String,
+    pub(crate) board: [f64; 2],
+    pub(crate) camera: [f64; 6],
     #[serde(default)]
-    grain: bool,
+    pub(crate) grain: bool,
     #[serde(default)]
-    dark: bool,
-    layers: Vec<Layer>,
+    pub(crate) dark: bool,
+    pub(crate) layers: Vec<Layer>,
     #[serde(default)]
-    add: Vec<(u32, Object)>,
-    moving: Option<(u32, f64, f64)>,
-    live: Option<Live>,
+    pub(crate) add: Vec<(u32, Object)>,
+    pub(crate) moving: Option<(u32, f64, f64)>,
+    pub(crate) live: Option<Live>,
 }
 #[derive(Deserialize)]
-struct Layer {
-    ids: Vec<u32>,
+pub(crate) struct Layer {
+    pub(crate) ids: Vec<u32>,
     #[serde(default)]
-    mask: Vec<u32>,
-    opacity: f32,
-    blend: String,
+    pub(crate) mask: Vec<u32>,
+    pub(crate) opacity: f32,
+    pub(crate) blend: String,
 }
 #[derive(Deserialize)]
-struct Object {
-    kind: String,
-    color: String,
-    alpha: f32,
-    transform: [f64; 6],
-    width: Option<f64>,
-    d: Option<String>,
-    seed: Option<u32>,
+pub(crate) struct Object {
+    pub(crate) kind: String,
+    pub(crate) color: String,
+    pub(crate) alpha: f32,
+    pub(crate) transform: [f64; 6],
+    pub(crate) width: Option<f64>,
+    pub(crate) d: Option<String>,
+    pub(crate) seed: Option<u32>,
     #[serde(default)]
-    tiles: Vec<(f64, f64, String)>,
+    pub(crate) tiles: Vec<(f64, f64, String)>,
 }
 #[derive(Deserialize)]
-struct Live {
-    layer: usize,
-    kind: String,
-    color: String,
-    alpha: f32,
-    width: f64,
-    seed: u32,
-    smoothing: f64,
-    points: Vec<Sample>,
+pub(crate) struct Live {
+    pub(crate) layer: usize,
+    pub(crate) kind: String,
+    pub(crate) color: String,
+    pub(crate) alpha: f32,
+    pub(crate) width: f64,
+    pub(crate) seed: u32,
+    pub(crate) smoothing: f64,
+    pub(crate) points: Vec<Sample>,
     #[serde(default)]
-    offset: usize,
-    prediction: Option<Sample>,
-    d: Option<String>,
+    pub(crate) offset: usize,
+    pub(crate) prediction: Option<Sample>,
+    pub(crate) d: Option<String>,
 }
 struct Tile {
     x: f64,
@@ -410,7 +410,16 @@ impl Renderer {
         Ok(())
     }
     pub fn render(&mut self, target: &TextureView, input: &str) -> Result<()> {
-        let mut frame: Frame = serde_json::from_str(input).map_err(|e| e.to_string())?;
+        self.render_frame(
+            target,
+            serde_json::from_str(input).map_err(|e| e.to_string())?,
+        )
+    }
+    #[cfg(all(feature = "studio", any(target_os = "android", target_os = "linux")))]
+    pub(crate) fn resident(&self, id: u32) -> bool {
+        self.cache.contains_key(&id)
+    }
+    pub(crate) fn render_frame(&mut self, target: &TextureView, mut frame: Frame) -> Result<()> {
         // The web layer advances offset only after a successful presentation.
         // Keep raw samples separate from smoothing and speculative preview tails.
         if let Some(live) = frame.live.as_mut().filter(|l| l.d.is_none()) {

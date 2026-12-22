@@ -1,0 +1,82 @@
+# SketchCraft Rust · 0.7.0-alpha.1
+
+This preview installs as **SketchCraft Rust** on ARM64 Android 8 or newer with a compatible Vulkan 1.1 driver. It has a separate app ID and storage from SketchCraft 0.6.0. Keep the original installed and keep independent copies of your projects while testing.
+
+## Moving a drawing on a Galaxy Tab
+
+1. In SketchCraft 0.6.0, export a **SketchCraft project** to Downloads.
+2. Launch **SketchCraft Rust** once. Tap the drawing name to see the folder the app uses.
+3. In Samsung My Files, copy the project into **Internal storage → Android → media → org.sketchcraft.rust**. Use the folder shown in Drawings if the device reports a different location.
+4. Tap the drawing name in the Rust app and select the file. Leave **Place as one image** off to keep editable data. Use that switch when you want a reference image on the current layer.
+5. Tap the drawing name and **Save a copy** for a named project, or tap **Export** for other formats. Each export gets a new filename in the same folder. Copy important exports outside the app folder before uninstalling or clearing app data.
+
+The editor keeps one automatic recovery file. Changes trigger a save after a brief pause and when the app loses focus. Recovery replaces the previous session, including after you open another drawing. Undo history stays in memory for up to 64 edits. If a recovery file cannot be opened, the editor attempts to preserve its original bytes as a separate backup before writing a new one.
+
+## Drawing and navigation
+
+- Hold the S Pen tip still on the canvas with an ink or paint brush to open **Quick tools**. Pressing the barrel button in hover also opens it if Android delivers the event. The circular toolbar icon works without hover. Use **Pen zoom and rotate**, touch the point to keep fixed, then drag vertically to zoom or sideways to rotate. Lift to resume the previous tool.
+- With finger drawing off, drag one finger to pan, hold to sample color, or use two fingers to pan, turn and zoom. Pinch inward quickly to fit the paper. Tap with two or three fingers to undo or redo and hold to repeat. A four-finger tap toggles the panels. A three-finger downward swipe opens Layers. A three-finger horizontal scrub clears the current layer's artwork.
+- Tap the active swatch for color controls. Use **Brush and pen** for pressure, smoothing, finger drawing, shape recognition, grid snapping and Brush studio. Draw a line, rectangle or ellipse in ink, pencil or marker and pause at the end to recognize it.
+- With Bézier selected, tap corners or drag out handles. Use **Finish** or **Close path**. With Select, drag squares to move anchors and circles to bend segments. Use **Edit vector points** to convert a line, rectangle or ellipse. Selection commands appear in the inspector, also accessible through **Quick tools → Brush**.
+- **Layers** has visibility, order, lock, blend, opacity, masking and layer copy/paste. The lasso lifts selected pixels into a movable object. Use the moon or sun button for dark or light mode.
+
+## File exchange
+
+| File | Behavior |
+| --- | --- |
+| .sketchcraft | Version 1 editable ZIP project, including content outside the paper. Use this as the master. |
+| .skbrushes | Open a library from Drawings. Save and export custom presets from Brush studio. |
+| PSD, ORA | Import and export supported pixel layers. Complex stacks can fall back to the merged image. Masks are baked into exported pixels. |
+| PNG, JPEG, WebP, BMP, GIF, TIFF, TGA | Open and export still images. Choose Transparent PNG to omit paper. |
+| SVG, SVGZ | Simple paths can stay editable. More complex artwork may rasterize. External image paths are disabled. Convert text to paths before import. |
+| PDF | Select a page in Drawings to rasterize. Export one flattened page. |
+| DXF | Import planar ASCII linework and export visible shape and curve centerlines as R12 polylines. Check dimensions before fabrication. |
+| KRA | Import the embedded merged PNG preview only. |
+
+Imports and exports are limited to 64 MB. Projects allow 32 MB of document JSON, 128 layers and 100,000 objects. Pixel operations and individual formats have additional limits. Animation, advanced Photoshop effects, color management and live text do not round-trip.
+
+This is an early native client. The folder view replaces the system file picker. Quick tools uses a floating palette. The preview lacks the 0.6.0 WebView fallback, Android motion prediction, some gesture and snapping options, and device-specific HEIC, HEIF and AVIF decoding. File conversion and autosave currently share the editor thread and may pause input on large projects.
+
+## Build
+
+Use a Linux x86-64 host with Git, Python 3.10+, a current stable Rust toolchain, a C linker, zip, JDK 21 and the Android SDK. Install platform 35, build tools 35.0.0 and NDK r27c. Set JAVA_HOME and ANDROID_HOME. The native path does not require Node, npm or a browser build.
+
+```sh
+rustup target add aarch64-linux-android
+python3 scripts/upstream.py
+cargo fetch --locked
+export ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+export BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+scripts/android.sh
+```
+
+The default Android build produces `build/SketchCraft-Rust.apk`. The script generates or reuses a local debug key, includes dependency and font notices, verifies the signature and alignment, and checks the APK contents and native entry points. Keep the debug key for local updates. Use a production signing key for distribution.
+
+For Linux development, use X11 or XWayland and a Vulkan driver. The optional directory argument sets the drawing folder. A dropped file opens as a drawing.
+
+```sh
+cargo run --locked --features studio --bin sketchcraft-studio -- ./Drawings
+```
+
+The mouse wheel zooms at the pointer. Z and Y undo and redo. B, E, N and V switch to ink, eraser, Bézier and Select. Q opens Quick tools, 0 fits the paper and Escape cancels.
+
+## Implementation and verification
+
+The `studio` Cargo feature selects the native editor. `src/studio/activity.rs` handles Android lifecycle, historical motion samples, pressure, tilt and pen buttons through android-activity. Rust calls Android's storage API via JNI. The OS supplies NativeActivity. No application Java, DEX, JavaScript, HTML or WebAssembly ships in this APK. The Linux host uses winit. Both hosts share the same document, input, UI and file code.
+
+Vello draws the artwork and egui-wgpu composites the controls into the same Vulkan frame. The renderer receives typed Rust frames and reuses cached geometry and textures by object ID. The JSON files under assets hold the original sample, icons and preset data. Use `scripts/android-legacy.sh` for the 0.6.0 Android bridge and `scripts/web.sh` for the browser client after the compatibility setup in the README.
+
+```sh
+cargo fmt -p sketchcraft -- --check
+cargo clippy --locked --features studio --lib --bin sketchcraft-studio --no-deps -- -D warnings
+cargo test --locked --features studio --lib --test studio
+cargo test --locked --test kernel
+# With a Vulkan driver
+cargo test --locked --features studio --test studio -- --ignored
+cargo test --locked --test gpu -- --ignored
+```
+
+The Vulkan editor test writes light and dark screenshots under build and exercises a stroke and the Export control. For independent file fixtures, prepare the 0.6.0 editor and format tests in the [README](../README.md#verification) first, then set `EXTERNAL=1` and `SKETCHCRAFT_PROJECT=build/test.sketchcraft` for the native tests.
+
+Before making this the primary tablet build, verify actual S Pen hover and pressure, quick taps, two-finger navigation, rotation and split screen, switching apps during a stroke, background recovery and a round-trip through Samsung My Files. Compare sustained drawing latency and memory use against 0.6.0 on the Galaxy Tab S11. Desktop Vulkan tests cannot establish these device results.

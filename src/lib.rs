@@ -21,7 +21,7 @@ type Sample = [f64; 6]; // x, y, pressure, tiltX, tiltY, time in ms
 type Result<T> = std::result::Result<T, String>;
 
 // Studio settings use the same percent and degree units as the sliders.
-#[derive(Deserialize)]
+#[derive(Clone, serde::Serialize, Deserialize)]
 struct Tip {
     hardness: u8,
     flow: u8,
@@ -122,6 +122,9 @@ impl Kernel {
             return Err("Command too large".into());
         }
         let cmd: Command = serde_json::from_str(input).map_err(|e| e.to_string())?;
+        self.command(cmd)
+    }
+    fn command(&mut self, cmd: Command) -> Result<Value> {
         match cmd {
             Command::Index { boxes } => {
                 let entries = boxes
@@ -376,7 +379,7 @@ pub fn execute(input: &str) -> String {
         })
         .to_string()
 }
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", not(feature = "studio")))]
 #[no_mangle]
 pub extern "system" fn Java_org_sketchcraft_Studio_kernel(
     mut env: jni::JNIEnv,
@@ -420,7 +423,10 @@ mod wasm {
     }
 }
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", not(feature = "studio")))]
 mod android;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod gpu;
+
+#[cfg(all(feature = "studio", any(target_os = "android", target_os = "linux")))]
+pub mod studio;

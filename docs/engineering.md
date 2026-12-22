@@ -1,5 +1,7 @@
 # Engineering notes · 0.6
 
+For the new fully native Android and Linux implementation, see [the Rust preview](native.md). This page documents the earlier Android and browser clients.
+
 ## Working implementation
 
 Android places a transparent WebView over a TextureView. A dedicated render thread owns the NDK window reference, wgpu surface and Vello renderer. The editor sends the camera, visible IDs in layer order, selection movement and any live stroke. New IDs include paths or sparse PNG tiles. The renderer retains parsed paths and premultiplied textures for visible objects. It evicts offscreen entries and checks budgets of 128 MiB for cached pixel data and 96 MiB for path elements. These limits exclude temporary buffers and driver allocations.

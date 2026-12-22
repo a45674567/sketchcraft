@@ -1,6 +1,14 @@
 # SketchCraft
 
-A local-first infinite sketchbook for ARM64 Android tablets and desktop browsers. Android draws the viewport with Vello and wgpu over Vulkan. The controls run in a bundled WebView. The compatibility canvas and browser version share the Rust drawing kernel through JNI and WebAssembly respectively.
+A local-first infinite sketchbook for ARM64 Android tablets. The **0.7 Rust preview** runs the editor, pen and touch input, UI, file handling and renderer in Rust. It launches through Android’s built-in NativeActivity. A Linux desktop host runs the same editor.
+
+[Build, install and use the Rust preview](docs/native.md) · [Stable 0.6.0 release](https://github.com/a45674567/sketchcraft/releases/tag/v0.6.0)
+
+The preview installs separately as **SketchCraft Rust**. Save a .sketchcraft copy in the original app before transferring a drawing. The native APK uses Vulkan and has no bundled Java, WebView, JavaScript or WebAssembly.
+
+## Stable Android and browser clients · 0.6.0
+
+The rest of this README describes the compatibility clients. The Android client uses Vello and wgpu over Vulkan with controls in a bundled WebView. It shares the drawing kernel with the browser version through JNI and WebAssembly respectively.
 
 ![SketchCraft editing the layered Alpine Lake illustration](docs/studio.png)
 
@@ -118,7 +126,7 @@ Install JDK 21, Android platform 35, build tools 35.0.0 and NDK r27c. Set JAVA_H
 export ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
 export BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
-scripts/android.sh
+scripts/android-legacy.sh
 ```
 
 The debug-signed APK is `build/SketchCraft.apk`. A local test keystore is generated on first build. Keep it for updates to the same installation. Do not use it for production. The native library uses 16 KiB segment alignment. The APK needs a modern Android System WebView and declares no network permission.

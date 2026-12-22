@@ -7,7 +7,7 @@ license = "MIT OR Apache-2.0"
 crate-type = ["cdylib","rlib"]
 [dependencies]
 serde = { version="1",features=["derive","rc"] }
-serde_json = "1"
+serde_json = {version="1",features=["float_roundtrip"]}
 rstar = "0.12"
 photocraft-paint = {path=".upstream/photo-paint"}
 photocraft-color = {path=".upstream/photo-color"}
@@ -18,6 +18,7 @@ png = "0.17"
 base64 = "0.22"
 [target.'cfg(target_os = "android")'.dependencies]
 jni = {version="0.21", default-features=false}
+android-activity = {version="0.6.2",features=["native-activity"],optional=true}
 [profile.release]
 opt-level = 2
 strip = true
@@ -27,3 +28,23 @@ wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "v
 vello_gpu = { version = "0.5", default-features = false, features = ["std", "wgpu", "full_image_support"] }
 pollster = "0.4"
 raw-window-handle = "0.6"
+egui = {version="0.38.1",features=["default_fonts"],optional=true}
+egui-wgpu = {version="0.38.1",default-features=false,optional=true}
+zip = {version="4.6",default-features=false,features=["deflate-flate2-zlib-rs"],optional=true}
+image = {version="0.25",default-features=false,features=["png","jpeg","gif","tiff","bmp","webp","tga"],optional=true}
+tiny-skia = {version="0.12",optional=true}
+roxmltree = {version="0.21",optional=true}
+flate2 = {version="1",optional=true}
+ag-psd = {version="0.3.0",optional=true}
+resvg = {version="0.51",default-features=false,features=["text","raster-images"],optional=true}
+hayro = {version="0.10.0",default-features=false,features=["embed-fonts"],optional=true}
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = {version="0.30",default-features=false,features=["rwh_06","x11"],optional=true}
+
+[features]
+studio = ["dep:android-activity","dep:egui","dep:egui-wgpu","dep:zip","dep:image","dep:tiny-skia","dep:winit","dep:roxmltree","dep:flate2","dep:ag-psd","dep:hayro","dep:resvg"]
+
+[[bin]]
+name = "sketchcraft-studio"
+path = "src/bin/studio.rs"
+required-features = ["studio"]

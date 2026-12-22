@@ -1,0 +1,130 @@
+[
+  {
+    "name": "Round",
+    "width": 32,
+    "tip": {
+      "hardness": 100,
+      "flow": 100,
+      "spacing": 10,
+      "roundness": 100,
+      "angle": 0,
+      "depth": 90,
+      "scale": 100,
+      "pressure": true,
+      "transfer": false,
+      "texture": null
+    }
+  },
+  {
+    "name": "Gouache",
+    "width": 54,
+    "tip": {
+      "hardness": 76,
+      "flow": 83,
+      "spacing": 10,
+      "roundness": 74,
+      "angle": 22,
+      "depth": 90,
+      "scale": 100,
+      "pressure": true,
+      "transfer": false,
+      "texture": "paper"
+    }
+  },
+  {
+    "name": "Dry canvas",
+    "width": 62,
+    "tip": {
+      "hardness": 85,
+      "flow": 72,
+      "spacing": 10,
+      "roundness": 54,
+      "angle": -32,
+      "depth": 100,
+      "scale": 135,
+      "pressure": true,
+      "transfer": false,
+      "texture": "canvas"
+    }
+  },
+  {
+    "name": "Charcoal",
+    "width": 44,
+    "tip": {
+      "hardness": 48,
+      "flow": 67,
+      "spacing": 10,
+      "roundness": 68,
+      "angle": 40,
+      "depth": 100,
+      "scale": 100,
+      "pressure": true,
+      "transfer": true,
+      "texture": "noise"
+    }
+  },
+  {
+    "name": "Water wash",
+    "width": 84,
+    "tip": {
+      "hardness": 16,
+      "flow": 38,
+      "spacing": 10,
+      "roundness": 100,
+      "angle": 0,
+      "depth": 90,
+      "scale": 175,
+      "pressure": true,
+      "transfer": true,
+      "texture": "wash"
+    }
+  },
+  {
+    "name": "Halftone",
+    "width": 70,
+    "tip": {
+      "hardness": 95,
+      "flow": 90,
+      "spacing": 10,
+      "roundness": 100,
+      "angle": 0,
+      "depth": 100,
+      "scale": 160,
+      "pressure": true,
+      "transfer": false,
+      "texture": "dots"
+    }
+  },
+  {
+    "name": "Chisel",
+    "width": 38,
+    "tip": {
+      "hardness": 95,
+      "flow": 90,
+      "spacing": 10,
+      "roundness": 19,
+      "angle": 37,
+      "depth": 90,
+      "scale": 100,
+      "pressure": false,
+      "transfer": false,
+      "texture": null
+    }
+  },
+  {
+    "name": "Stipple",
+    "width": 22,
+    "tip": {
+      "hardness": 80,
+      "flow": 90,
+      "spacing": 135,
+      "roundness": 100,
+      "angle": 0,
+      "depth": 90,
+      "scale": 100,
+      "pressure": false,
+      "transfer": false,
+      "texture": "paper"
+    }
+  }
+]
