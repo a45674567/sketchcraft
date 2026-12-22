@@ -1,9 +1,7 @@
 use super::{
     editor::{Editor, Panel, SideButton, SECTORS},
-    files,
     model::*,
 };
-use crate::Result;
 use egui::{pos2, vec2, Color32, Pos2, RichText, ScrollArea, Slider, Stroke, Ui};
 use std::{
     collections::HashMap,
@@ -278,7 +276,8 @@ impl Editor {
         }
         if matches!(self.tool, "select" | "curve") {
             if let Some(m) = self.preview.as_ref().or_else(|| self.state.selection()) {
-                let rect = m.rect().inflate(2. / self.zoom, 2. / self.zoom);
+                let delta = self.move_delta();
+                let rect = m.rect().inflate(2. / self.zoom, 2. / self.zoom) + delta;
                 let mut corners: Vec<_> = [
                     (rect.x0, rect.y0),
                     (rect.x1, rect.y0),
@@ -290,7 +289,7 @@ impl Editor {
                 .collect();
                 corners.push(corners[0]);
                 painter.add(egui::Shape::line(corners, Stroke::new(1., TEAL)));
-                let map = |[x, y]: [f64; 2]| screen(m.transform() * Point::new(x, y));
+                let map = |[x, y]: [f64; 2]| screen(m.transform() * Point::new(x, y) + delta);
                 for (i, n) in m.nodes.iter().enumerate() {
                     for h in m.handles(i, self.zoom).into_iter().skip(1) {
                         painter.line_segment([map(n.p), map(h)], Stroke::new(1.3, TEAL));
@@ -460,7 +459,13 @@ impl Editor {
             });
         }
         if self.tool == "select" {
-            if let Some(m) = self.state.selection().cloned() {
+            if let Some(selected) = self
+                .state
+                .selected
+                .and_then(|j| self.state.current().items.get(j))
+                .cloned()
+            {
+                let m = selected.as_ref();
                 ui.horizontal(|ui| {
                     if icon(ui, "minus", "Scale down", false) && self.writable() {
                         let mut a = m.clone();
@@ -543,7 +548,7 @@ impl Editor {
                     });
                 }
                 if m.tiles.is_empty() && button(ui, "Apply color and opacity") && self.writable() {
-                    let mut m = m;
+                    let mut m = m.clone();
                     m.color = self.hex();
                     m.alpha = self.alpha;
                     self.update(m)
@@ -866,7 +871,7 @@ impl Editor {
                     self.layers(ui);
                     ui.separator();
                     let i = self.state.layer;
-                    let l = self.state.current().clone();
+                    let l = self.state.doc.layers[i].clone();
                     ui.horizontal(|ui| {
                         if ui.button("Up").clicked() && i > 0 {
                             self.change(|s| {
@@ -972,13 +977,25 @@ impl Editor {
                         self.replace(Document::sample())
                     }
                     ui.separator();
-                    ui.label(self.dir.display().to_string());
                     ui.checkbox(&mut self.place, "Place as one image");
                     ui.add(
                         egui::DragValue::new(&mut self.pdf_page)
                             .range(1..=100000)
                             .prefix("PDF page  "),
                     );
+                    #[cfg(target_os = "android")]
+                    if button(
+                        ui,
+                        if self.place {
+                            "Place from Android Files…"
+                        } else {
+                            "Open from Android Files…"
+                        },
+                    ) {
+                        self.open_picker()
+                    }
+                    ui.separator();
+                    ui.label(self.dir.display().to_string());
                     if let Ok(dir) = std::fs::read_dir(&self.dir) {
                         let mut entries: Vec<_> = dir
                             .flatten()
@@ -991,33 +1008,20 @@ impl Editor {
                         entries.sort();
                         for p in entries {
                             if button(ui, &p.file_name().unwrap().to_string_lossy()) {
-                                if p.extension().is_some_and(|s| s == "skbrushes") {
-                                    self.status = self
-                                        .library
-                                        .read(&p)
-                                        .and_then(|n| {
-                                            self.library
-                                                .persist(&self.dir)
-                                                .map(|_| format!("Added {n} brushes"))
-                                        })
-                                        .unwrap_or_else(|e| e);
-                                    continue;
-                                }
-                                match files::open_page(&p, self.pdf_page) {
-                                    Ok(d) if self.place => {
-                                        if let Err(e) = self.place_image(d) {
-                                            self.status = e
-                                        }
-                                    }
-                                    Ok(d) => self.replace(d),
-                                    Err(e) => self.status = e,
-                                }
+                                self.open_local(p);
                             }
                         }
                     }
                 }
                 Panel::Export => {
                     ui.label("Save a new copy");
+                    #[cfg(target_os = "android")]
+                    ui.checkbox(&mut self.use_picker, "Choose destination in Android Files");
+                    #[cfg(target_os = "android")]
+                    if !self.use_picker {
+                        ui.label(self.dir.display().to_string());
+                    }
+                    #[cfg(not(target_os = "android"))]
                     ui.label(self.dir.display().to_string());
                     for (key, label) in [
                         ("sketchcraft", "SketchCraft project"),
@@ -1061,20 +1065,5 @@ impl Editor {
         if !open || outside {
             self.panel = Panel::None
         }
-    }
-    fn export(&mut self, key: &str) {
-        self.status = self
-            .write_copy(key)
-            .unwrap_or_else(|e| format!("Export failed: {e}"));
-    }
-    fn write_copy(&self, key: &str) -> Result<String> {
-        let d = &self.state.doc;
-        let ext = if key == "transparent" { "png" } else { key };
-        let bytes = files::output(d, key)?;
-        let p = files::export(&self.dir, &d.name, ext, &bytes)?;
-        Ok(format!(
-            "Saved {}",
-            p.file_name().unwrap().to_string_lossy()
-        ))
     }
 }

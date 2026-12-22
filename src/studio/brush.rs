@@ -40,10 +40,13 @@ impl Library {
     }
     pub fn read(&mut self, path: &Path) -> Result<usize> {
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        self.import(&bytes)
+    }
+    pub fn import(&mut self, bytes: &[u8]) -> Result<usize> {
         if bytes.len() > 256000 {
             return Err("Library too large".into());
         }
-        let pack: Pack = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        let pack: Pack = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
         if pack.format != "SketchCraft brushes" || pack.version != 1 || pack.brushes.len() > 24 {
             return Err("Invalid brush file".into());
         }
@@ -174,12 +177,8 @@ impl Editor {
                     .unwrap_or_else(|e| e)
             }
             if !self.library.saved.is_empty() && ui.button("Export brushes").clicked() {
-                self.status = self
-                    .library
-                    .bytes()
-                    .and_then(|bytes| files::export(&self.dir, "Brushes", "skbrushes", &bytes))
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_else(|e| e)
+                let pack = self.library.bytes();
+                self.export_data("Brushes".into(), "skbrushes".into(), move || pack);
             }
             if let Some(m) = self
                 .state

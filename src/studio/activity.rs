@@ -34,6 +34,7 @@ fn media(app: &AndroidApp) -> jni::errors::Result<PathBuf> {
         Ok(PathBuf::from(text))
     })
 }
+mod documents;
 mod predictor;
 use predictor::Predictor;
 fn input(app: &AndroidApp, editor: &mut Editor, scale: f32, predictor: &mut Predictor, api: i32) {
@@ -199,9 +200,9 @@ fn android_main(app: AndroidApp) {
             }
         });
         redraw |= editor.tick(start.elapsed().as_secs_f64());
-        if editor.dirty && editor.time >= editor.dirty_at {
-            editor.save();
-            redraw = true
+        redraw |= editor.autosave();
+        if active && running {
+            redraw |= documents::poll(&app, &mut editor);
         }
         if !active || !running || !redraw {
             continue;

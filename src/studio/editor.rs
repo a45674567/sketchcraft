@@ -1,11 +1,7 @@
 use super::{files, model::*, raster};
 use crate::{gpu, Result, Sample};
 use egui::{Event, Modifiers, PointerButton, Pos2};
-use std::{
-    collections::{BTreeMap, HashSet},
-    path::PathBuf,
-    sync::Arc,
-};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 use vello_gpu::kurbo::{Affine, Point, Rect, Vec2};
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -70,20 +66,24 @@ enum Drag {
     Ink(&'static str, Vec<Sample>),
     Pan(Point, Vec2),
     View(Point, Point, f64, f64),
-    Move(Point, Mark),
-    Node(usize, usize, Mark),
+    Move(Point, Vec2),
+    Node(usize, usize, Arc<Mark>),
     Curve(Node, Point),
     Pick(bool),
 }
+mod autosave;
 mod gestures;
 mod prediction;
 mod snapping;
+mod viewport;
 mod wheel;
 use gestures::{Fingers, Picker};
 pub use gestures::{PenSettings, SideButton};
 pub use snapping::Snapping;
 pub(crate) use wheel::SECTORS;
 pub struct Editor {
+    saving: Option<std::thread::JoinHandle<Result<()>>>,
+    viewport: viewport::Viewport,
     view_next: bool,
     preserve_recovery: bool,
     pub recognize: bool,
@@ -125,6 +125,10 @@ pub struct Editor {
     pub panel: Panel,
     pub status: String,
     pub dir: PathBuf,
+    pub(super) transfer: super::transfers::Transfer,
+    pub(super) revision: u64,
+    #[cfg(target_os = "android")]
+    pub(super) use_picker: bool,
     pub dirty: bool,
     pub dirty_at: f64,
     pub time: f64,
@@ -180,6 +184,8 @@ impl Editor {
         };
         let mut editor = Self {
             state: Snapshot::new(doc),
+            saving: None,
+            viewport: Default::default(),
             view_next: false,
             preserve_recovery,
             recognize: true,
@@ -220,6 +226,10 @@ impl Editor {
             panel: Panel::None,
             status,
             dir,
+            transfer: Default::default(),
+            revision: 0,
+            #[cfg(target_os = "android")]
+            use_picker: true,
             dirty: false,
             dirty_at: 0.,
             time: 0.,
@@ -270,47 +280,6 @@ impl Editor {
                 .checked();
         }
         editor
-    }
-    pub fn save(&mut self) {
-        let prefs = Preferences {
-            dark: self.dark,
-            finger_ink: self.finger_ink,
-            pressure: self.pressure,
-            recognize: self.recognize,
-            delay: self.delay,
-            smoothing: self.smoothing,
-            width: self.width,
-            alpha: self.alpha,
-            color: self.color,
-            grid: 0.,
-            snap: Some(self.snap),
-            pen: self.pen,
-        };
-        if let Ok(data) = serde_json::to_vec(&prefs) {
-            let _ = files::save(&self.dir.join(".settings.json"), &data);
-        }
-        if !self.dirty {
-            return;
-        }
-        let recovery = self.dir.join(".recovery.sketchcraft");
-        match files::pack(&self.state.doc).and_then(|data| {
-            // Keep the unreadable original available for repair before replacing it.
-            if self.preserve_recovery {
-                let original = std::fs::File::open(&recovery).map_err(|err| err.to_string())?;
-                files::export_stream(&self.dir, "Recovery backup", "sketchcraft", original)?;
-                self.preserve_recovery = false;
-            }
-            files::save(&recovery, &data)
-        }) {
-            Ok(()) => {
-                self.dirty = false;
-                self.status = "Saved".into()
-            }
-            Err(e) => {
-                self.status = format!("Save failed: {e}");
-                self.dirty_at = self.time + 5.
-            }
-        }
     }
     pub(super) fn outline_preview(&self) -> Option<&[Sample]> {
         if let Some(Drag::Ink("lasso" | "smudge", points)) = &self.drag {
@@ -373,7 +342,11 @@ impl Editor {
         self.preview = None;
         self.fingers = Fingers::default()
     }
+    pub(super) fn drawing(&self) -> bool {
+        self.drag.is_some() || !self.first.is_empty() && self.tool == "curve"
+    }
     fn changed(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
         self.targets.take();
         self.cancel();
         self.first.clear();
@@ -426,25 +399,36 @@ impl Editor {
     }
     pub fn append(&mut self, m: Mark) {
         if self.writable() {
+            let i = self.state.layer;
+            let old = self.state.doc.layers[i].clone();
             self.change(|s| {
                 s.selected = Some(s.current().items.len());
                 s.edit().items.push(Arc::new(m))
-            })
+            });
+            self.viewport.appended(i, &old, &self.state.doc.layers[i]);
         }
     }
     pub fn place_image(&mut self, d: Document) -> Result<()> {
         if !self.writable() {
             return Err("Choose a visible, unlocked layer".into());
         }
-        let mut m = if d.layers.len() == 1
+        self.place_mark(Self::prepare_image(d)?)
+    }
+    pub(super) fn prepare_image(mut d: Document) -> Result<Mark> {
+        if d.layers.len() == 1
             && d.layers[0].items.len() == 1
             && d.layers[0].items[0].kind == "image"
             && d.layers[0].opacity == 1.
         {
-            (*d.layers[0].items[0]).clone()
+            Ok(Arc::unwrap_or_clone(d.layer(0).items.pop().unwrap()))
         } else {
-            files::image_mark(&raster::render(&d, false)?, 0., 0.)?
-        };
+            files::image_mark(&raster::render(&d, false)?, 0., 0.)
+        }
+    }
+    pub(super) fn place_mark(&mut self, mut m: Mark) -> Result<()> {
+        if !self.writable() {
+            return Err("Choose a visible, unlocked layer".into());
+        }
         let r = m.rect();
         m.scale *= 1f64
             .min(self.state.doc.width as f64 / r.width())
@@ -541,7 +525,11 @@ impl Editor {
             return Ok(());
         }
         if t == "select" {
-            if let Some(m) = self.state.selection() {
+            if let Some(m) = self
+                .state
+                .selected
+                .and_then(|j| self.state.current().items.get(j))
+            {
                 for i in 0..m.nodes.len() {
                     for (j, [x, y]) in m.handles(i, self.zoom).into_iter().enumerate() {
                         let pos = self.camera() * m.transform() * Point::new(x, y);
@@ -553,16 +541,14 @@ impl Editor {
                     }
                 }
             }
+            let i = self.state.layer;
             let hit = self
-                .state
-                .current()
-                .items
-                .iter()
-                .rposition(|m| m.hit(world, 5. / self.zoom));
+                .viewport
+                .hit(i, &self.state.doc.layers[i], world, 5. / self.zoom);
             self.state.selected = hit;
             self.node = 0;
-            if let Some(m) = self.state.selection() {
-                self.drag = Some(Drag::Move(world, m.clone()))
+            if hit.is_some() {
+                self.drag = Some(Drag::Move(world, Vec2::ZERO))
             }
         } else if t == "curve" {
             if self.first.len() >= 3
@@ -624,20 +610,20 @@ impl Editor {
                 }
             }
             Drag::Pan(p, o) => self.offset = *o + (point - *p),
-            Drag::Move(p, m) => {
-                let mut next = m.clone();
-                next.x += world.x - p.x;
-                next.y += world.y - p.y;
-                if finish {
-                    if p.distance(world) * self.zoom > 1. {
+            Drag::Move(p, delta) => {
+                // A photograph can have megabytes of tiles. Preview translation
+                // using its resident texture and copy the object only on commit.
+                *delta = world - *p;
+                if finish && delta.hypot() * self.zoom > 1. {
+                    if let Some(mut next) = self.state.selection().cloned() {
+                        next.x += delta.x;
+                        next.y += delta.y;
                         self.update(next)
                     }
-                } else {
-                    self.preview = Some(next)
                 }
             }
             Drag::Node(i, h, m) => {
-                let mut next = m.clone();
+                let mut next = m.as_ref().clone();
                 let q = m.transform().inverse() * world;
                 let start = m.handles(*i, self.zoom)[*h];
                 if q.distance(Point::new(start[0], start[1])) * self.zoom * m.scale < 1.5 {
@@ -938,14 +924,21 @@ impl Editor {
             self.cancel()
         }
     }
-    pub(crate) fn frame(&self, screen: [f64; 2], renderer: &gpu::Renderer) -> gpu::Frame {
+    pub(super) fn move_delta(&self) -> Vec2 {
+        match self.drag {
+            Some(Drag::Move(_, delta)) => delta,
+            _ => Vec2::ZERO,
+        }
+    }
+    pub(crate) fn frame(&mut self, screen: [f64; 2], renderer: &gpu::Renderer) -> gpu::Frame {
         let mut add = vec![];
         let mut layers = vec![];
-        let mut seen = HashSet::new();
+        self.viewport.truncate(self.state.doc.layers.len());
         let visible = self
             .camera()
             .inverse()
             .transform_rect_bbox(Rect::new(0., 0., screen[0], screen[1]));
+        let delta = self.move_delta();
         let mut moving = None;
         for (i, l) in self.state.doc.layers.iter().enumerate() {
             let mut layer = gpu::Layer {
@@ -954,20 +947,19 @@ impl Editor {
                 ids: vec![],
                 mask: vec![],
             };
-            if !l.off {
-                for (j, original) in l.items.iter().enumerate() {
-                    let mut m = original.as_ref();
+            if !l.off && l.opacity > 0. {
+                let selected = self.state.selected.filter(|_| i == self.state.layer);
+                for &j in self.viewport.visible(i, l, visible, selected) {
+                    let mut m = l.items[j].as_ref();
                     let is_selected = i == self.state.layer && self.state.selected == Some(j);
                     if is_selected {
                         if let Some(next) = self.preview.as_ref() {
-                            if next.id == m.id {
-                                moving = Some((m.id, next.x - m.x, next.y - m.y))
-                            } else {
-                                m = next
-                            }
+                            m = next
+                        } else if delta != Vec2::ZERO {
+                            moving = Some((m.id, delta.x, delta.y))
                         }
                     }
-                    if (!is_selected && !m.rect().overlaps(visible)) || (m.mask() && l.mask_off) {
+                    if m.mask() && l.mask_off {
                         continue;
                     }
                     if m.mask() {
@@ -975,7 +967,7 @@ impl Editor {
                     } else {
                         layer.ids.push(m.id)
                     }
-                    if seen.insert(m.id) && !renderer.resident(m.id) {
+                    if !renderer.resident(m.id) {
                         add.push((m.id, m.object()))
                     }
                 }

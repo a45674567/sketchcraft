@@ -4,7 +4,6 @@ mod desktop {
     use sketchcraft::studio::{
         display::Display,
         editor::{Contact, Editor, Panel, Phase},
-        files,
     };
     use std::{
         path::PathBuf,
@@ -149,10 +148,10 @@ mod desktop {
                         _ => (),
                     }
                 }
-                WindowEvent::DroppedFile(path) => match files::open(&path) {
-                    Ok(doc) => e.replace(doc),
-                    Err(err) => e.status = err,
-                },
+                WindowEvent::DroppedFile(path) => {
+                    e.place = false;
+                    e.open_local(path)
+                }
                 WindowEvent::Focused(false) => {
                     e.interrupt();
                     self.down = false;
@@ -169,8 +168,7 @@ mod desktop {
                     w.request_redraw()
                 }
             }
-            if self.editor.dirty && self.editor.time >= self.editor.dirty_at {
-                self.editor.save();
+            if self.editor.autosave() {
                 if let Some(w) = &self.window {
                     w.request_redraw()
                 }

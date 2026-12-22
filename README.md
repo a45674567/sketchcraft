@@ -2,9 +2,11 @@
 
 A local-first infinite sketchbook for ARM64 Android tablets. The **0.7 Rust preview** runs the editor, pen and touch input, UI, file handling and renderer in Rust. It launches through Android’s built-in NativeActivity. A Linux desktop host runs the same editor.
 
-[Download Rust Alpha 2 for Android](https://github.com/a45674567/sketchcraft/releases/download/v0.7.0-alpha.2/SketchCraft-Rust-0.7.0-alpha.2.apk) · [Build, install and use the Rust preview](docs/native.md) · [Stable 0.6.0 release](https://github.com/a45674567/sketchcraft/releases/tag/v0.6.0)
+[Download Rust Alpha 3 for Android](https://github.com/a45674567/sketchcraft/releases/download/v0.7.0-alpha.3/SketchCraft-Rust-0.7.0-alpha.3.apk) · [Build, install and use the Rust preview](docs/native.md) · [Stable 0.6.0 release](https://github.com/a45674567/sketchcraft/releases/tag/v0.6.0)
 
-The preview installs separately from 0.6.0 as **SketchCraft Rust** and updates Alpha 1 in place. Open **All actions → Pen and gestures** for S Pen prediction and shortcuts, or tap the grid icon for snapping settings. Save a .sketchcraft copy in the original app before transferring a drawing. The native APK uses Vulkan and has no bundled Java, WebView, JavaScript or WebAssembly.
+The preview installs separately from 0.6.0 as **SketchCraft Rust** and updates Rust Alphas 1 and 2 in place. Tap the drawing name → **Open from Android Files** to load a project or photo from Downloads. **Place as one image** adds a reference to your current drawing. HEIC, HEIF and AVIF import uses device codecs on Android 11+. **Save a copy** and **Export** open the system destination picker. Keep an independent copy of important projects.
+
+The Vulkan editor uses a small Java NativeActivity subclass to launch Android Files and return the result to Rust. The APK contains no WebView, JavaScript or WebAssembly. Open **All actions → Pen and gestures** for S Pen prediction and shortcuts, or tap the grid icon for snapping settings.
 
 ## Stable Android and browser clients · 0.6.0
 

@@ -410,16 +410,7 @@ impl Renderer {
         Ok(())
     }
     pub fn render(&mut self, target: &TextureView, input: &str) -> Result<()> {
-        self.render_frame(
-            target,
-            serde_json::from_str(input).map_err(|e| e.to_string())?,
-        )
-    }
-    #[cfg(all(feature = "studio", any(target_os = "android", target_os = "linux")))]
-    pub(crate) fn resident(&self, id: u32) -> bool {
-        self.cache.contains_key(&id)
-    }
-    pub(crate) fn render_frame(&mut self, target: &TextureView, mut frame: Frame) -> Result<()> {
+        let mut frame: Frame = serde_json::from_str(input).map_err(|e| e.to_string())?;
         // The web layer advances offset only after a successful presentation.
         // Keep raw samples separate from smoothing and speculative preview tails.
         if let Some(live) = frame.live.as_mut().filter(|l| l.d.is_none()) {
@@ -429,11 +420,22 @@ impl Renderer {
             self.ink.truncate(live.offset);
             self.ink.append(&mut live.points);
             live.points.clone_from(&self.ink);
+        } else {
+            self.ink.clear();
+        }
+        self.render_frame(target, frame)
+    }
+    #[cfg(all(feature = "studio", any(target_os = "android", target_os = "linux")))]
+    pub(crate) fn resident(&self, id: u32) -> bool {
+        self.cache.contains_key(&id)
+    }
+    pub(crate) fn render_frame(&mut self, target: &TextureView, mut frame: Frame) -> Result<()> {
+        // Native frames already contain all samples. Only the compatibility
+        // client needs the delta accumulator above.
+        if let Some(live) = frame.live.as_mut().filter(|l| l.d.is_none()) {
             if let Some(tail) = live.prediction {
                 live.points.push(tail)
             }
-        } else {
-            self.ink.clear();
         }
         let (w, h) = (target.texture().width(), target.texture().height());
         if w > 8192 || h > 8192 || frame.screen.iter().any(|x| *x <= 0.) {

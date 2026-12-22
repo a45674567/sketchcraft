@@ -12,3 +12,7 @@ pub mod cad;
 pub mod exchange;
 pub mod layered;
 mod shapes;
+
+mod photo;
+
+mod transfers;

@@ -141,12 +141,15 @@ impl Editor {
         }
     }
     pub fn timed(&self) -> bool {
-        self.predicted.is_some()
+        self.transferring()
+            || self.saving.is_some()
+            || self.predicted.is_some()
             || self.deadline.is_some()
             || (self.pen.gestures && self.fingers.waiting())
     }
     pub fn tick(&mut self, now: f64) -> bool {
         self.time = now;
+        let completed = self.poll_transfer();
         let expired = self.predicted.is_some() && now - self.predicted_at >= 0.032;
         if expired {
             self.predicted = None;
@@ -184,7 +187,7 @@ impl Editor {
             self.fingers = g;
             return true;
         }
-        expired
+        expired || completed
     }
     pub(super) fn touch(&mut self, c: Contact, p: Point, guarded: bool) {
         let mut g = std::mem::take(&mut self.fingers);

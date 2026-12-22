@@ -2763,6 +2763,7 @@ dependencies = [
  "hayro",
  "image",
  "jni 0.21.1",
+ "libloading",
  "photocraft-color",
  "photocraft-geom",
  "photocraft-paint",

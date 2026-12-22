@@ -662,3 +662,92 @@ fn gesture_switch_and_ink_handoff() {
     fingers(&mut e, 2, Phase::Up, 0., 40., 100.);
     assert_eq!(e.state.doc.name, "Alpine Lake");
 }
+
+#[test]
+#[ignore = "requires libheif with HEVC and AV1 decoders"]
+fn heif_avif_import_place_and_roundtrip() {
+    for suffix in ["heic", "avif"] {
+        let source = PathBuf::from(format!("tests/fixtures/bands.{suffix}"));
+        let data = std::fs::read(&source).unwrap();
+        let doc =
+            files::open_bytes(std::path::Path::new("Provider file"), data.clone(), 1).unwrap();
+        assert_eq!((doc.width, doc.height), (64, 32));
+        let saved = files::unpack(&files::pack(&doc).unwrap()).unwrap();
+        let pixels = raster::render(&saved, false).unwrap();
+        assert!(pixels.get_pixel(5, 10)[0] > 190 && pixels.get_pixel(5, 10)[2] < 55);
+        assert!(pixels.get_pixel(58, 10)[2] > 190 && pixels.get_pixel(58, 10)[0] < 55);
+        let mut e = editor();
+        e.place_image(files::open(&source).unwrap()).unwrap();
+        assert_eq!(e.state.current().items[0].kind, "image");
+        let original = e.state.current().items[0].clone();
+        contact(&mut e, Phase::Down, 0, 200., 150., 0.);
+        contact(&mut e, Phase::Move, 0, 225., 160., 10.);
+        assert!(e.preview.is_none());
+        assert_eq!(e.state.current().items[0].x, original.x);
+        contact(&mut e, Phase::Up, 0, 230., 165., 20.);
+        assert_eq!(e.state.current().items[0].x, original.x + 30.);
+        e.undo(false);
+        assert_eq!(e.state.current().items[0].x, original.x);
+        e.undo(false);
+        assert!(e.state.current().items.is_empty());
+        assert!(files::open_bytes(&source, data[..16].to_vec(), 1).is_err());
+    }
+}
+
+#[test]
+fn autosave_then_pause_keeps_later_edits() {
+    let dir = PathBuf::from(format!("build/async-recovery-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut e = Editor::new(dir.clone());
+    e.replace(Document::blank("First", 80, 100));
+    assert!(!e.autosave());
+    e.time = 1.;
+    assert!(e.autosave());
+    assert!(!e.dirty && e.timed());
+    e.change(|s| s.doc.name = "Latest".into());
+    assert!(e.dirty);
+    e.save();
+    assert!(!e.dirty && !e.timed());
+    assert_eq!(Editor::new(dir.clone()).state.doc.name, "Latest");
+    std::fs::remove_dir_all(dir).unwrap()
+}
+
+#[test]
+fn late_import_preserves_edits_and_placing_can_be_undone() {
+    fn wait(e: &mut Editor) {
+        let start = std::time::Instant::now();
+        while !e.poll_transfer() {
+            assert!(
+                e.transferring() && start.elapsed().as_secs() < 10,
+                "{}",
+                e.status
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+    let mut e = editor();
+    let path = PathBuf::from(format!(
+        "build/async-open-{}.sketchcraft",
+        std::process::id()
+    ));
+    let mut doc = Document::blank("Source", 100, 50);
+    doc.layers.push(doc.layers[0].clone());
+    files::save(&path, &files::pack(&doc).unwrap()).unwrap();
+    e.open_local(path.clone());
+    e.change(|s| s.doc.name = "Keep".into());
+    wait(&mut e);
+    assert_eq!(e.state.doc.name, "Keep");
+    assert!(e.status.contains("changed"));
+    e.place = true;
+    e.open_local(path.clone());
+    wait(&mut e);
+    assert_eq!(e.state.doc.name, "Keep");
+    assert_eq!(e.state.current().items[0].kind, "image");
+    e.undo(false);
+    assert!(e.state.current().items.is_empty());
+    e.open_local(path.clone());
+    wait(&mut e);
+    assert_eq!(e.state.doc.name, "Source");
+    assert_eq!(e.state.doc.layers.len(), 2);
+    std::fs::remove_file(path).unwrap();
+}

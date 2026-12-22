@@ -1,20 +1,21 @@
-# SketchCraft Rust · 0.7.0-alpha.2
+# SketchCraft Rust · 0.7.0-alpha.3
 
 This preview installs as **SketchCraft Rust** on ARM64 Android 8 or newer with a compatible Vulkan 1.1 driver. It has a separate app ID and storage from SketchCraft 0.6.0. Keep the original installed and keep independent copies of your projects while testing.
 
 ## Moving a drawing on a Galaxy Tab
 
 1. In SketchCraft 0.6.0, export a **SketchCraft project** to Downloads.
-2. Launch **SketchCraft Rust** once. Tap the drawing name to see the folder the app uses.
-3. In Samsung My Files, copy the project into **Internal storage → Android → media → org.sketchcraft.rust**. Use the folder shown in Drawings if the device reports a different location.
-4. Tap the drawing name in the Rust app and select the file. Leave **Place as one image** off to keep editable data. Use that switch when you want a reference image on the current layer.
-5. Tap the drawing name and **Save a copy** for a named project, or tap **Export** for other formats. Each export gets a new filename in the same folder. Copy important exports outside the app folder before uninstalling or clearing app data.
+2. Launch **SketchCraft Rust**, tap the drawing name and choose **Open from Android Files…**. Pick the project in Downloads. Leave **Place as one image** off to keep layers and vectors editable.
+3. To add a reference photo instead, choose a visible unlocked layer, turn on **Place as one image** and tap **Place from Android Files…**. For a PDF, set the page number before choosing the file. If you edit while a provider is loading a file, SketchCraft keeps your edits and asks you to open it again.
+4. Use **Save a copy** for a named project or **Export** for other formats. Choose the destination in Android Files. The app only needs access to the selected document.
+
+The Drawings panel also lists the local folder, usually **Internal storage → Android → media → org.sketchcraft.rust**. To save there, turn off **Choose destination in Android Files** under **Export**. This switch also applies to project copies and brush exports for the current session. Keep important files outside the app folder before uninstalling or clearing app data.
 
 The editor keeps one automatic recovery file. Changes trigger a save after a brief pause and when the app loses focus. Recovery replaces the previous session, including after you open another drawing. Undo history stays in memory for up to 64 edits. If a recovery file cannot be opened, the editor attempts to preserve its original bytes as a separate backup before writing a new one.
 
 ## Drawing and navigation
 
-Alpha 2 updates Alpha 1 in place. Keep a separate backup of important drawings. The previous grid setting carries over to the new snapping controls.
+Alpha 3 updates Rust Alphas 1 and 2 in place. Keep a separate backup of important drawings. The previous grid setting carries over to the new snapping controls.
 
 ### S Pen
 
@@ -58,6 +59,7 @@ Enable **Straighten near-squares and circles** to equalize nearly matching sides
 | .skbrushes | Open a library from Drawings. Save and export custom presets from Brush studio. |
 | PSD, ORA | Import and export supported pixel layers. Complex stacks can fall back to the merged image. Masks are baked into exported pixels. |
 | PNG, JPEG, WebP, BMP, GIF, TIFF, TGA | Open and export still images. Choose Transparent PNG to omit paper. |
+| HEIC, HEIF, AVIF | Import a still photo using Android 11+ platform codecs where available. Use PNG, JPEG or WebP for export. Linux requires libheif.so.1 with HEVC and AV1 decoders. |
 | SVG, SVGZ | Simple paths can stay editable. More complex artwork may rasterize. External image paths are disabled. Convert text to paths before import. |
 | PDF | Select a page in Drawings to rasterize. Export one flattened page. |
 | DXF | Import planar ASCII linework and export visible shape and curve centerlines as R12 polylines. Check dimensions before fabrication. |
@@ -65,7 +67,9 @@ Enable **Straighten near-squares and circles** to equalize nearly matching sides
 
 Imports and exports are limited to 64 MB. Projects allow 32 MB of document JSON, 128 layers and 100,000 objects. Pixel operations and individual formats have additional limits. Animation, advanced Photoshop effects, color management and live text do not round-trip.
 
-This is an early native client. The folder view replaces the system file picker. The preview requires Vulkan and lacks device-specific HEIC, HEIF and AVIF decoding. File conversion and autosave currently share the editor thread and may pause input on large projects.
+HEIC and AVIF are converted to sRGB PNG pixels on Android. Device support varies, especially for AVIF on older releases. Imported photos are limited to 4096 pixels on the longest side and 12 megapixels. If the embedded PNG would exceed 23.9 MB, SketchCraft scales it down to at most 5.6 megapixels. Keep the original for full resolution, metadata and HDR.
+
+File conversion, provider transfers and routine recovery writes run in the background. An export captures the drawing when you tap the format. The app waits for pending recovery writes when it loses focus. Layers with at least 512 objects use a spatial index for visible objects and hit testing. Drawing a new stroke extends the index. Undo and other layer replacements rebuild it as needed. Large visible scenes still depend on device memory and GPU performance.
 
 ## Build
 
@@ -93,7 +97,7 @@ The mouse wheel zooms at the pointer. Z and Y undo and redo. B, E, N and V switc
 
 ## Implementation and verification
 
-The `studio` Cargo feature selects the native editor. `src/studio/activity.rs` handles Android lifecycle, historical motion samples, pressure, tilt and pen buttons through android-activity. Rust calls Android's storage and MotionPredictor APIs via JNI. The OS supplies NativeActivity. No application Java, DEX, JavaScript, HTML or WebAssembly ships in this APK. The Linux host uses winit. Both hosts share the same document, input, UI and file code.
+The `studio` Cargo feature selects the native editor. `src/studio/activity.rs` handles Android lifecycle, historical motion samples, pressure, tilt and pen buttons through android-activity. Rust calls Android's storage and MotionPredictor APIs via JNI. Android's NDK lacks an activity-result callback. The APK includes one Java class, `android/native/FileActivity.java`, which extends NativeActivity to launch the system intent on the UI thread and return the selected URI or cancellation. Rust handles document streams and codecs. No WebView, JavaScript, HTML or WebAssembly ships in the APK. The Linux host uses winit. Both hosts share the same document, input, UI and file code.
 
 Vello draws the artwork and egui-wgpu composites the controls into the same Vulkan frame. The renderer receives typed Rust frames and reuses cached geometry and textures by object ID. The JSON files under assets hold the original sample, icons and preset data. Use `scripts/android-legacy.sh` for the 0.6.0 Android bridge and `scripts/web.sh` for the browser client after the compatibility setup in the README.
 
@@ -102,11 +106,15 @@ cargo fmt -p sketchcraft -- --check
 cargo clippy --locked --features studio --lib --bin sketchcraft-studio --no-deps -- -D warnings
 cargo test --locked --features studio --lib --test studio
 cargo test --locked --test kernel
+# Compare 100 viewport lookups with a full scan of 100,000 objects
+cargo test --locked --features studio --lib large_viewport -- --ignored --nocapture
+# With libheif, HEVC and AV1 support
+cargo test --locked --features studio --test studio heif_avif -- --ignored
 # With a Vulkan driver
-cargo test --locked --features studio --test studio -- --ignored
+cargo test --locked --features studio --test studio -- --ignored --skip heif_avif
 cargo test --locked --test gpu -- --ignored
 ```
 
 The Vulkan editor test writes screenshots under build and exercises a stroke, the Export control, the pen wheel and snapping settings. For independent file fixtures, prepare the 0.6.0 editor and format tests in the [README](../README.md#verification) first, then set `EXTERNAL=1` and `SKETCHCRAFT_PROJECT=build/test.sketchcraft` for the native tests.
 
-Before making this the primary tablet build, verify actual S Pen hover and pressure, quick taps, two-finger navigation, rotation and split screen, switching apps during a stroke, background recovery and a round-trip through Samsung My Files. Compare sustained drawing latency and memory use against 0.6.0 on the Galaxy Tab S11. Desktop Vulkan tests cannot establish these device results.
+Before making this the primary tablet build, verify actual S Pen hover and pressure, quick taps, two-finger navigation, rotation and split screen, switching apps during a stroke, background recovery and opening and placing both photo fixtures from Downloads, cancelling the picker and reopening a project saved to another provider. Compare sustained drawing latency and memory use against 0.6.0 on the Galaxy Tab S11. Desktop Vulkan tests cannot establish these device results.
