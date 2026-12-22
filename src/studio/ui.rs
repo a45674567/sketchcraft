@@ -1,5 +1,5 @@
 use super::{
-    editor::{Editor, Panel},
+    editor::{Editor, Panel, SideButton, SECTORS},
     files,
     model::*,
 };
@@ -76,6 +76,10 @@ fn icon(ui: &mut Ui, key: &str, title: &str, on: bool) -> bool {
             ui.visuals().text_color()
         },
     );
+    draw_icon(ui.painter(), key, r.center(), stroke);
+    response.on_hover_text(title).clicked()
+}
+fn draw_icon(painter: &egui::Painter, key: &str, center: Pos2, stroke: Stroke) {
     let key = match key {
         "marker" => "ink",
         "soft" => "paint",
@@ -84,11 +88,10 @@ fn icon(ui: &mut Ui, key: &str, title: &str, on: bool) -> bool {
     for line in &ICONS[key] {
         let pts = line
             .iter()
-            .map(|p| r.center() + (p.to_vec2() - vec2(12., 12.)) * 0.86)
+            .map(|p| center + (p.to_vec2() - vec2(12., 12.)) * 0.86)
             .collect();
-        ui.painter().add(egui::Shape::line(pts, stroke));
+        painter.add(egui::Shape::line(pts, stroke));
     }
-    response.on_hover_text(title).clicked()
 }
 fn button(ui: &mut Ui, title: &str) -> bool {
     ui.add_sized([ui.available_width(), 36.], egui::Button::new(title))
@@ -151,6 +154,14 @@ impl Editor {
                         if wide {
                             if icon(ui, if self.dark { "sun" } else { "moon" }, "Theme", false) {
                                 self.dark = !self.dark
+                            }
+                            if icon(
+                                ui,
+                                "grid",
+                                "Shapes & snapping",
+                                self.snap.show || self.snap.grid,
+                            ) {
+                                self.panel = Panel::Snap
                             }
                             if icon(ui, "fit", "Fit paper", false) {
                                 self.fit()
@@ -243,9 +254,9 @@ impl Editor {
                 Stroke::new(1.5, TEAL),
             ));
         }
-        if self.grid > 0. && self.grid * self.zoom > 8. {
+        if self.snap.show && self.snap.step as f64 * self.zoom > 8. {
             let d = &self.state.doc;
-            let step = self.grid as usize;
+            let step = self.snap.step as usize;
             for x in (0..d.width).step_by(step.max(1)) {
                 painter.line_segment(
                     [
@@ -296,7 +307,21 @@ impl Editor {
                 painter.circle_filled(screen(Point::new(n.p[0], n.p[1])), 5., TEAL);
             }
         }
-        if let Some(p) = self.cursor {
+        for target in self.guides() {
+            painter.circle(screen(target), 6., Color32::WHITE, Stroke::new(2., TEAL));
+        }
+        if let Some((p, [red, green, blue])) = self.sample_preview() {
+            let tip = pos2(p.x as f32, p.y as f32);
+            painter.circle_stroke(tip, 5., Stroke::new(2., TEAL));
+            let preview = tip + vec2(0., if tip.y < r.top() + 80. { 48. } else { -48. });
+            painter.circle(
+                preview,
+                24.,
+                Color32::from_rgb(red, green, blue),
+                Stroke::new(3., Color32::WHITE),
+            );
+            painter.circle_stroke(preview, 26., Stroke::new(1., TEAL));
+        } else if let Some(p) = self.cursor.filter(|_| self.pen.hover) {
             if self.panel == Panel::None && self.stage.contains(p) {
                 let pos = pos2(p.x as f32, p.y as f32);
                 let radius = (self.width * self.zoom * 0.5).clamp(3., 180.) as f32;
@@ -304,7 +329,65 @@ impl Editor {
                 painter.circle_stroke(pos, radius, Stroke::new(1., TEAL));
             }
         }
-        if self.panel != Panel::None {
+        if self.panel == Panel::Quick {
+            let layout = self.wheel_layout();
+            let center = |p: Point| pos2(p.x as f32, p.y as f32);
+            let radius = layout.radius as f32;
+            let bg = ui.visuals().window_fill();
+            let fg = ui.visuals().strong_text_color();
+            let border = Stroke::new(1., ui.visuals().widgets.noninteractive.bg_stroke.color);
+            let painter = ui.ctx().layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::unique("tool-wheel"),
+            ));
+            let hub = center(layout.center);
+            painter.circle_filled(
+                hub + vec2(0., 3.),
+                radius + 3.,
+                Color32::from_black_alpha(40),
+            );
+            painter.circle(hub, radius, bg, border);
+            for (i, (tool, _)) in SECTORS.iter().enumerate() {
+                let pos = center(layout.icon(i));
+                let active = self.aim.map_or(*tool == self.tool, |j| j == i);
+                painter.circle(
+                    pos,
+                    radius * 0.218,
+                    if active {
+                        TEAL
+                    } else {
+                        ui.visuals().widgets.inactive.bg_fill
+                    },
+                    border,
+                );
+                draw_icon(
+                    &painter,
+                    tool,
+                    pos,
+                    Stroke::new(2., if active { Color32::WHITE } else { fg }),
+                );
+            }
+            let [r, g, b] = self.color;
+            painter.circle(
+                hub,
+                radius * 0.25,
+                Color32::from_rgb(r, g, b),
+                Stroke::new(2., fg),
+            );
+            let more = center(layout.more);
+            painter.rect_filled(
+                egui::Rect::from_center_size(more, vec2(170., 38.)),
+                18.,
+                TEAL,
+            );
+            painter.text(
+                more,
+                egui::Align2::CENTER_CENTER,
+                self.wheel_label(),
+                egui::FontId::proportional(15.),
+                Color32::WHITE,
+            );
+        } else if self.panel != Panel::None {
             self.popup(ui)
         }
     }
@@ -519,11 +602,177 @@ impl Editor {
             });
         }
     }
+    fn control_panel(&mut self, ui: &mut Ui, which: Panel) {
+        match which {
+            Panel::Clipboard => {
+                let selection = self.tool == "select" && self.state.selection().is_some();
+                let target = if selection {
+                    "selection"
+                } else {
+                    "layer contents"
+                };
+                if button(ui, &format!("Copy {target}")) {
+                    self.copy_content(false, selection)
+                }
+                if button(ui, &format!("Cut {target}")) {
+                    self.copy_content(true, selection)
+                }
+                if button(ui, "Paste as new layer") {
+                    self.paste_layer()
+                }
+            }
+            Panel::Snap => {
+                ui.checkbox(&mut self.snap.show, "Show grid");
+                ui.checkbox(&mut self.snap.grid, "Snap to grid");
+                ui.add(
+                    Slider::new(&mut self.snap.step, 2..=1024)
+                        .logarithmic(true)
+                        .text("Spacing")
+                        .suffix(" px"),
+                );
+                ui.horizontal(|ui| {
+                    if ui.button("−").clicked() {
+                        self.snap.step = self.snap.step.saturating_sub(1).max(2)
+                    }
+                    for n in [10, 20, 25, 40, 80] {
+                        ui.selectable_value(&mut self.snap.step, n, n.to_string());
+                    }
+                    if ui.button("+").clicked() {
+                        self.snap.step = (self.snap.step + 1).min(1024)
+                    }
+                });
+                ui.separator();
+                ui.checkbox(&mut self.snap.objects, "Snap to shapes and curve anchors");
+                ui.checkbox(&mut self.snap.equal, "Straighten near-squares and circles");
+                ui.add(
+                    Slider::new(&mut self.snap.radius, 2..=40)
+                        .text("Snap radius")
+                        .suffix(" px"),
+                );
+                ui.label("Line angle lock");
+                ui.horizontal_wrapped(|ui| {
+                    for n in [0, 15, 30, 45, 90] {
+                        ui.selectable_value(
+                            &mut self.snap.angle,
+                            n,
+                            if n == 0 {
+                                "Off".into()
+                            } else {
+                                format!("{n}°")
+                            },
+                        );
+                    }
+                });
+                ui.separator();
+                ui.checkbox(&mut self.recognize, "Hold to recognize shapes");
+                ui.add(
+                    Slider::new(&mut self.delay, 0.25..=0.9)
+                        .text("Hold delay")
+                        .suffix(" s"),
+                );
+                ui.horizontal(|ui| {
+                    for (t, name) in [(0.25, "Fast"), (0.45, "Standard"), (0.70, "Slow")] {
+                        ui.selectable_value(&mut self.delay, t, name);
+                    }
+                });
+                ui.label("Pause after drawing to straighten. Move again to return to freehand.");
+            }
+            Panel::Pen => {
+                ui.label("Side button held at contact");
+                ui.horizontal_wrapped(|ui| {
+                    for (mode, name) in [
+                        (SideButton::Erase, "Erase"),
+                        (SideButton::Picker, "Eyedropper"),
+                        (SideButton::Pan, "Pan"),
+                        (SideButton::Actions, "All actions"),
+                        (SideButton::Ignore, "Ignore"),
+                    ] {
+                        ui.selectable_value(&mut self.pen.button, mode, name);
+                    }
+                });
+                ui.checkbox(&mut self.pen.prediction, "S Pen motion prediction");
+                if self.pen.prediction {
+                    ui.small(self.prediction_source);
+                }
+                ui.checkbox(&mut self.pen.hover, "Show hover cursor");
+                ui.checkbox(&mut self.pen.radial, "Click while hovering for quick tools");
+                ui.checkbox(&mut self.pen.hold, "Hold pen tip for quick tools");
+                ui.label("Slide to a tool and lift. Drag the center sideways for size or vertically for opacity.");
+                ui.separator();
+                ui.checkbox(&mut self.pen.guard, "Palm rejection");
+                ui.add_enabled_ui(self.pen.guard, |ui| {
+                    ui.checkbox(
+                        &mut self.pen.hover_pan,
+                        "Two-finger navigation during hover",
+                    );
+                });
+                ui.checkbox(&mut self.finger_ink, "Draw with a finger");
+                ui.checkbox(&mut self.pen.gestures, "Extra touch gestures");
+                ui.label("Tap with two fingers to undo or three to redo. Hold to repeat.");
+                ui.label("Swipe three down for the clipboard, scrub three to clear, tap four to hide panels.");
+                ui.label(
+                    "With finger drawing off, hold and drag one finger to sample color on lift.",
+                );
+            }
+            Panel::Actions => {
+                ui.horizontal_wrapped(|ui| {
+                    for (t, name) in TOOLS {
+                        if ui.selectable_label(self.tool == t, name).clicked() {
+                            self.tool(t)
+                        }
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    for (name, p) in [
+                        ("Pen and gestures", Panel::Pen),
+                        ("Shapes & snapping", Panel::Snap),
+                        ("Clipboard", Panel::Clipboard),
+                        ("Brush", Panel::Brush),
+                        ("Layers", Panel::Layers),
+                        ("Color", Panel::Color),
+                        ("Files", Panel::Files),
+                        ("Export", Panel::Export),
+                    ] {
+                        if ui.button(name).clicked() {
+                            self.panel = p
+                        }
+                    }
+                    if ui.button("Undo").clicked() {
+                        self.undo(false);
+                        self.panel = Panel::None
+                    }
+                    if ui.button("Redo").clicked() {
+                        self.undo(true);
+                        self.panel = Panel::None
+                    }
+                    if ui.button("Panels").clicked() {
+                        self.panels = !self.panels;
+                        self.panel = Panel::None
+                    }
+                    if ui.button("Theme").clicked() {
+                        self.dark = !self.dark
+                    }
+                    if ui.button("Pen zoom and rotate").clicked() {
+                        self.navigate_once()
+                    }
+                    if ui.button("Fit").clicked() {
+                        self.fit();
+                        self.panel = Panel::None
+                    }
+                });
+            }
+
+            _ => unreachable!(),
+        }
+    }
     fn popup(&mut self, ui: &mut Ui) {
         let which = self.panel;
         let mut open = true;
         let title = match which {
-            Panel::Quick => "Quick tools",
+            Panel::Actions => "All actions",
+            Panel::Pen => "Pen and gestures",
+            Panel::Snap => "Shapes & snapping",
+            Panel::Clipboard => "Clipboard",
             Panel::Brush => "Brush and pen",
             Panel::Layers => "Layers",
             Panel::New => "New drawing",
@@ -531,17 +780,22 @@ impl Editor {
             Panel::Files => "Drawings",
             _ => "Export",
         };
-        let mut win = egui::Window::new(title)
+        let win = egui::Window::new(title)
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            .default_width(300.)
-            .max_height(ui.ctx().content_rect().height() - 80.)
+            .default_width(if matches!(which, Panel::Pen | Panel::Snap) {
+                360.
+            } else {
+                318.
+            })
+            .default_height(if matches!(which, Panel::Pen | Panel::Snap) {
+                650.
+            } else {
+                420.
+            })
+            .max_height((ui.ctx().content_rect().height() - 80.).max(80.))
             .vscroll(true);
-        if which == Panel::Quick {
-            let center = self.quick_center.unwrap_or(self.stage.center());
-            win = win.fixed_pos(pos2(center.x as f32 - 150., center.y as f32 - 125.))
-        }
         let window = win.show(ui.ctx(), |ui| {
             ui.spacing_mut().interact_size.y = 36.;
             match which {
@@ -592,56 +846,20 @@ impl Editor {
                         ))
                     }
                 }
-                Panel::Quick => {
-                    ui.horizontal_wrapped(|ui| {
-                        for (t, name) in TOOLS {
-                            if ui.selectable_label(self.tool == t, name).clicked() {
-                                self.tool(t)
-                            }
-                        }
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        for (name, p) in [
-                            ("Brush", Panel::Brush),
-                            ("Layers", Panel::Layers),
-                            ("Color", Panel::Color),
-                            ("Files", Panel::Files),
-                            ("Export", Panel::Export),
-                        ] {
-                            if ui.button(name).clicked() {
-                                self.panel = p
-                            }
-                        }
-                        if ui.button("Theme").clicked() {
-                            self.dark = !self.dark
-                        }
-                        if ui.button("Pen zoom and rotate").clicked() {
-                            self.navigate_once()
-                        }
-                        if ui.button("Fit").clicked() {
-                            self.fit();
-                            self.panel = Panel::None
-                        }
-                    });
+                Panel::Quick | Panel::Pen | Panel::Clipboard | Panel::Snap | Panel::Actions => {
+                    self.control_panel(ui, which)
                 }
                 Panel::Brush => {
                     self.inspector(ui);
                     ui.add(Slider::new(&mut self.smoothing, 0.0..=1.).text("Smoothing"));
                     ui.add(Slider::new(&mut self.pressure, 0.45..=2.).text("Pressure"));
                     ui.checkbox(&mut self.finger_ink, "Draw with a finger");
-                    ui.horizontal(|ui| {
-                        ui.label("Grid");
-                        for n in [0, 10, 20, 40, 80] {
-                            ui.selectable_value(
-                                &mut self.grid,
-                                n as f64,
-                                if n == 0 { "Off".into() } else { n.to_string() },
-                            );
-                        }
-                    });
-                    ui.label("Grid snaps line, rectangle and ellipse endpoints.");
-                    ui.checkbox(&mut self.recognize, "Hold to recognize shapes");
-                    ui.add(Slider::new(&mut self.delay, 0.25..=0.9).text("Hold (seconds)"));
+                    if button(ui, "Pen and gestures") {
+                        self.panel = Panel::Pen
+                    }
+                    if button(ui, "Shapes & snapping") {
+                        self.panel = Panel::Snap
+                    }
                     self.brush_ui(ui);
                 }
                 Panel::Layers => {
@@ -714,20 +932,10 @@ impl Editor {
                             self.change(|s| s.edit().mask_off = !l.mask_off)
                         }
                         if ui.button("Copy layer").clicked() {
-                            self.clipboard = Some(l.items)
+                            self.copy_content(false, false)
                         }
                         if ui.button("Paste layer").clicked() {
-                            if let Some(mut items) = self.clipboard.clone() {
-                                for a in &mut items {
-                                    Arc::make_mut(a).renew()
-                                }
-                                self.change(|s| {
-                                    let mut layer = Layer::new("Pasted");
-                                    layer.items = items;
-                                    s.doc.layers.insert(i, Arc::new(layer));
-                                    s.selected = None
-                                })
-                            }
+                            self.paste_layer()
                         }
                     });
                 }
@@ -751,6 +959,9 @@ impl Editor {
                     }
                 }
                 Panel::Files => {
+                    if button(ui, "All actions") {
+                        self.panel = Panel::Actions
+                    }
                     if button(ui, "New drawing") {
                         self.panel = Panel::New
                     }

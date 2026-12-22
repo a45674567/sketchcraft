@@ -34,13 +34,20 @@ fn media(app: &AndroidApp) -> jni::errors::Result<PathBuf> {
         Ok(PathBuf::from(text))
     })
 }
-fn input(app: &AndroidApp, editor: &mut Editor, scale: f32) {
+mod predictor;
+use predictor::Predictor;
+fn input(app: &AndroidApp, editor: &mut Editor, scale: f32, predictor: &mut Predictor, api: i32) {
     let Ok(mut events) = app.input_events_iter() else {
         return;
     };
     while events.next(|event| match event {
         InputEvent::MotionEvent(m) => {
             let action = m.action();
+            if action == MotionAction::Cancel {
+                editor.interrupt();
+                predictor.reset();
+                return InputStatus::Handled;
+            }
             for p in m.pointers() {
                 let phase = match action {
                     MotionAction::Down | MotionAction::PointerDown
@@ -54,7 +61,7 @@ fn input(app: &AndroidApp, editor: &mut Editor, scale: f32) {
                         Phase::Up
                     }
                     MotionAction::Move => Phase::Move,
-                    MotionAction::Cancel => Phase::Cancel,
+
                     MotionAction::HoverEnter
                     | MotionAction::HoverMove
                     | MotionAction::ButtonPress
@@ -67,26 +74,28 @@ fn input(app: &AndroidApp, editor: &mut Editor, scale: f32) {
                     ToolType::Palm => continue,
                     _ => false,
                 };
-                let barrel = p.tool_type() == ToolType::Eraser
-                    || m.button_state().stylus_primary()
-                    || m.button_state().stylus_secondary();
+                let barrel =
+                    m.button_state().stylus_primary() || m.button_state().stylus_secondary();
                 let mut send =
                     |phase: Phase, x: f32, y: f32, pressure: f32, tilt: f32, angle: f32, t: i64| {
                         let degrees = tilt.to_degrees();
-                        editor.contact(Contact {
-                            phase,
-                            finger,
-                            id: p.pointer_id() + if finger { 100 } else { 0 },
-                            barrel,
-                            sample: [
-                                (x / scale) as f64,
-                                (y / scale) as f64,
-                                pressure as f64,
-                                (degrees * angle.sin()) as f64,
-                                (-degrees * angle.cos()) as f64,
-                                t as f64 / 1e6,
-                            ],
-                        })
+                        editor.input(
+                            Contact {
+                                phase,
+                                finger,
+                                id: p.pointer_id() + if finger { 100 } else { 0 },
+                                barrel,
+                                sample: [
+                                    (x / scale) as f64,
+                                    (y / scale) as f64,
+                                    pressure as f64,
+                                    (degrees * angle.sin()) as f64,
+                                    (-degrees * angle.cos()) as f64,
+                                    t as f64 / 1e6,
+                                ],
+                            },
+                            p.tool_type() == ToolType::Eraser,
+                        )
                     };
                 if !finger && phase == Phase::Move {
                     for h in p.history() {
@@ -111,10 +120,12 @@ fn input(app: &AndroidApp, editor: &mut Editor, scale: f32) {
                     m.event_time(),
                 );
             }
+            predictor.update(app, editor, m, scale, api);
             InputStatus::Handled
         }
         InputEvent::KeyEvent(k) if k.key_code() == Keycode::Back && editor.panel != Panel::None => {
             if k.action() == KeyAction::Up {
+                editor.cancel();
                 editor.panel = Panel::None
             }
             InputStatus::Handled
@@ -132,6 +143,8 @@ fn android_main(app: AndroidApp) {
     let _ = std::fs::create_dir_all(&dir);
     let mut editor = Editor::new(dir);
     let start = Instant::now();
+    let mut predictor = Predictor::default();
+    let api = app.config().sdk_version();
     let mut display = None;
     let mut active = false;
     let mut running = true;
@@ -156,11 +169,13 @@ fn android_main(app: AndroidApp) {
                     MainEvent::TerminateWindow { .. } => {
                         display = None;
                         init = false;
+                        predictor.reset();
                         editor.interrupt()
                     }
                     MainEvent::Resume { .. } | MainEvent::GainedFocus => active = true,
                     MainEvent::Pause | MainEvent::LostFocus | MainEvent::Stop => {
                         active = false;
+                        predictor.reset();
                         editor.interrupt();
                         editor.save()
                     }
@@ -177,7 +192,7 @@ fn android_main(app: AndroidApp) {
                     }
                     MainEvent::InputAvailable => {
                         editor.time = start.elapsed().as_secs_f64();
-                        input(&app, &mut editor, scale)
+                        input(&app, &mut editor, scale, &mut predictor, api)
                     }
                     _ => (),
                 }

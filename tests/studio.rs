@@ -148,6 +148,33 @@ fn native_frame() {
         image::ColorType::Rgba8,
     )
     .unwrap();
+    // Test the actual hover and wheel paths through the same overlay as Android.
+    editor.panel = Panel::None;
+    side(&mut editor, Phase::Hover, 480., 385., true);
+    side(&mut editor, Phase::Hover, 480., 385., false);
+    assert_eq!(editor.panel, Panel::Quick);
+    for name in ["wheel", "snap", "pen"] {
+        for _ in 0..3 {
+            editor.time += 0.12;
+            display.render(&mut editor, &view, 1.).unwrap();
+        }
+        image::save_buffer(
+            format!("build/studio-{name}.png"),
+            &read(&display.gpu, &target),
+            1280,
+            800,
+            image::ColorType::Rgba8,
+        )
+        .unwrap();
+        if name == "wheel" {
+            for phase in [Phase::Down, Phase::Up] {
+                contact(&mut editor, phase, 0, 421., 326., 50.);
+            }
+            assert_eq!(editor.panel, Panel::Snap);
+        } else {
+            editor.panel = Panel::Pen;
+        }
+    }
     // A constrained window still needs a usable header at tablet density.
     editor.panel = sketchcraft::studio::editor::Panel::None;
     for _ in 0..3 {
@@ -344,6 +371,11 @@ fn layer_locks_and_settings_recovery() {
     e.stage = vello_gpu::kurbo::Rect::new(0., 0., 400., 300.);
     e.replace(Document::blank("Tablet", 400, 300));
     e.dark = true;
+    e.pen.button = SideButton::Pan;
+    e.pen.prediction = false;
+    e.snap.show = true;
+    e.snap.angle = 30;
+    e.snap.radius = 12;
     e.width = 30.;
     e.change(|s| s.edit().locked = true);
     stroke(&mut e, "ink", &[(35., 40.), (120., 50.)]);
@@ -359,6 +391,10 @@ fn layer_locks_and_settings_recovery() {
     assert_eq!(copy.status, "Recovered");
     assert_eq!(copy.state.current().items[0].nodes.len(), 5);
     assert_eq!(copy.width, 30.);
+    assert_eq!(copy.snap.angle, 30);
+    assert!(copy.snap.show && !copy.snap.grid);
+    assert_eq!(copy.snap.radius, 12);
+    assert!(copy.pen.button == SideButton::Pan && !copy.pen.prediction);
     assert!(copy.dark)
 }
 #[test]
@@ -394,4 +430,235 @@ fn damaged_recovery_is_preserved() {
         b"broken"
     );
     assert_eq!(files::open(&path).unwrap().name, "New");
+}
+
+use sketchcraft::studio::editor::{Panel, SideButton};
+use vello_gpu::kurbo::Point;
+
+fn side(e: &mut Editor, phase: Phase, x: f64, y: f64, pressed: bool) {
+    e.contact(Contact {
+        phase,
+        id: 0,
+        finger: false,
+        barrel: pressed,
+        sample: [x, y, 0.8, 0., 0., 50.],
+    });
+}
+fn fingers(e: &mut Editor, n: i32, phase: Phase, x: f64, y: f64, ms: f64) {
+    for id in 1..=n {
+        contact(e, phase, id, 40. * id as f64 + x, y, ms);
+    }
+}
+
+#[test]
+fn predicted_tails_expire_and_never_enter_projects() {
+    let mut e = editor();
+    e.zoom = 2.;
+    contact(&mut e, Phase::Down, 0, 20., 50., 0.);
+    contact(&mut e, Phase::Move, 0, 40., 50., 10.);
+    e.predict(0, None);
+    let p = e.prediction().unwrap();
+    assert_eq!((p[0], p[1], p[5]), (28., 25., 18.));
+    assert!(e.tick(0.034));
+    assert!(e.prediction().is_none());
+    for (x, t) in [(56., 10.), (56., 43.), (101., 18.), (f64::NAN, 19.)] {
+        e.predict(0, Some((Point::new(x, 50.), t)));
+        assert!(e.prediction().is_none());
+    }
+    e.predict(0, Some((Point::new(58., 50.), 18.)));
+    assert_eq!(e.prediction().unwrap()[0], 29.);
+    contact(&mut e, Phase::Move, 0, 50., 55., 19.);
+    assert!(e.prediction().is_none());
+    e.predict(0, Some((Point::new(65., 55.), 26.)));
+    contact(&mut e, Phase::Up, 0, 60., 60., 25.);
+    assert!(e.prediction().is_none());
+    let d = files::unpack(&files::pack(&e.state.doc).unwrap()).unwrap();
+    assert_eq!(
+        d.layers[0].items[0]
+            .points
+            .iter()
+            .map(|p| p[5])
+            .collect::<Vec<_>>(),
+        vec![0., 10., 19., 25.]
+    );
+    e.pen.prediction = false;
+    contact(&mut e, Phase::Down, 0, 40., 50., 30.);
+    contact(&mut e, Phase::Move, 0, 50., 50., 38.);
+    e.predict(0, None);
+    assert!(e.prediction().is_none());
+}
+
+#[test]
+fn grid_angle_equal_and_transformed_targets() {
+    let mut e = editor();
+    e.snap.grid = true;
+    e.snap.step = 20;
+    e.snap.angle = 45;
+    stroke(&mut e, "line", &[(120., 20.), (22., 95.)]);
+    assert_eq!(e.state.selection().unwrap().points[1][..2], [20., 120.]);
+    e.snap.grid = false;
+    e.snap.angle = 0;
+    stroke(&mut e, "ellipse", &[(160., 40.), (260., 145.)]);
+    assert_eq!(e.state.selection().unwrap().points[1][..2], [265., 145.]);
+    let mut ellipse = e.state.selection().unwrap().clone();
+    ellipse.x = 30.;
+    e.update(ellipse);
+    stroke(&mut e, "line", &[(191., 94.), (241., 41.)]);
+    let pts = &e.state.selection().unwrap().points;
+    assert_eq!(pts[0][..2], [190., 92.5]);
+    assert_eq!(pts[1][..2], [242.5, 40.]);
+    e.undo(false);
+    e.zoom = 2.;
+    stroke(&mut e, "line", &[(390., 185.), (150., 150.)]);
+    assert_eq!(e.state.selection().unwrap().points[0][..2], [195., 92.5]);
+    e.undo(false);
+    e.undo(false);
+    e.zoom = 1.;
+    stroke(&mut e, "curve", &[(191., 94.), (191., 94.)]);
+    assert_eq!(
+        e.first[0].p,
+        [191., 94.],
+        "old targets must be evicted on undo"
+    );
+}
+
+#[test]
+fn shape_hold_can_revert_to_freehand() {
+    let mut e = editor();
+    contact(&mut e, Phase::Down, 0, 15., 20., 0.);
+    contact(&mut e, Phase::Move, 0, 90., 20., 10.);
+    contact(&mut e, Phase::Move, 0, 160., 20., 20.);
+    assert!(e.tick(0.6));
+    contact(&mut e, Phase::Move, 0, 175., 65., 620.);
+    contact(&mut e, Phase::Up, 0, 178., 90., 630.);
+    let m = e.state.selection().unwrap();
+    assert_eq!(m.kind, "ink");
+    assert_eq!(m.points.len(), 5);
+}
+
+#[test]
+fn hover_and_wheel_gestures() {
+    let mut e = editor();
+    side(&mut e, Phase::Hover, 200., 120., true);
+    assert_eq!(e.panel, Panel::None);
+    side(&mut e, Phase::Hover, 200., 120., false);
+    assert_eq!(e.panel, Panel::Quick);
+    contact(&mut e, Phase::Down, 0, 200., 120., 0.);
+    contact(&mut e, Phase::Move, 0, 260., 125., 10.);
+    assert_eq!(e.width, 8.);
+    contact(&mut e, Phase::Up, 0, 260., 125., 20.);
+    assert_eq!(e.width, 38.);
+    contact(&mut e, Phase::Down, 0, 10., 18., 30.);
+    contact(&mut e, Phase::Move, 0, 11., 19., 40.);
+    assert!(e.tick(0.6));
+    contact(&mut e, Phase::Up, 0, 73., 20., 630.);
+    assert_eq!(e.tool, "paint");
+    assert_eq!(e.panel, Panel::None);
+    assert!(e.state.current().items.is_empty());
+    e.pen.button = SideButton::Pan;
+    side(&mut e, Phase::Down, 20., 20., true);
+    side(&mut e, Phase::Up, 70., 25., false);
+    assert_eq!(e.offset.x, 50.);
+    assert_eq!(e.tool, "paint");
+    e.pen.button = SideButton::Actions;
+    side(&mut e, Phase::Down, 70., 25., true);
+    assert_eq!(e.panel, Panel::Actions);
+}
+
+#[test]
+fn hover_only_allows_guarded_navigation() {
+    let mut e = editor();
+    e.pen.hover_pan = true;
+    side(&mut e, Phase::Hover, 80., 80., false);
+    fingers(&mut e, 1, Phase::Down, 0., 100., 0.);
+    fingers(&mut e, 1, Phase::Move, 60., 100., 5.);
+    assert_eq!(e.offset.x, 0.);
+    fingers(&mut e, 1, Phase::Up, 60., 100., 10.);
+    fingers(&mut e, 2, Phase::Down, 0., 100., 20.);
+    fingers(&mut e, 2, Phase::Up, 0., 100., 25.);
+    assert_eq!(e.state.doc.name, "Ink");
+    fingers(&mut e, 2, Phase::Down, 0., 100., 30.);
+    contact(&mut e, Phase::Move, 2, 120., 100., 40.);
+    fingers(&mut e, 2, Phase::Up, 0., 100., 50.);
+    assert_eq!(e.zoom, 2.);
+    fingers(&mut e, 3, Phase::Down, 0., 100., 55.);
+    fingers(&mut e, 3, Phase::Move, 0., 195., 60.);
+    fingers(&mut e, 3, Phase::Up, 0., 195., 65.);
+    assert_eq!(e.panel, Panel::None);
+}
+
+#[test]
+fn picker_drag_uses_release_color_without_panning() {
+    let mut e = editor();
+    e.color = [200, 30, 50];
+    stroke(&mut e, "ink", &[(120., 100.), (220., 100.)]);
+    contact(&mut e, Phase::Leave, 0, 120., 100., 0.);
+    e.color = [15, 80, 40];
+    contact(&mut e, Phase::Down, 1, 30., 40., 10.);
+    assert!(e.tick(0.5));
+    contact(&mut e, Phase::Move, 1, 80., 110., 520.);
+    assert_eq!(e.color, [15, 80, 40]);
+    contact(&mut e, Phase::Up, 1, 150., 100., 540.);
+    assert_eq!(e.color, [200, 30, 50]);
+    assert_eq!(e.offset.x, 0.);
+    e.pen.button = SideButton::Picker;
+    e.tool("pencil");
+    side(&mut e, Phase::Down, 150., 100., true);
+    side(&mut e, Phase::Up, 15., 10., true);
+    assert_eq!(e.color, [255; 3]);
+    assert_eq!(e.tool, "pencil");
+}
+
+#[test]
+fn three_fingers_clipboard_and_scrub() {
+    let mut e = editor();
+    stroke(&mut e, "ink", &[(15., 20.), (100., 24.)]);
+    stroke(&mut e, "maskHide", &[(65., 15.), (65., 30.)]);
+    contact(&mut e, Phase::Leave, 0, 10., 10., 0.);
+    fingers(&mut e, 3, Phase::Down, 0., 40., 0.);
+    fingers(&mut e, 3, Phase::Move, 0., 120., 40.);
+    fingers(&mut e, 3, Phase::Up, 0., 120., 60.);
+    assert_eq!(e.panel, Panel::Clipboard);
+    e.change(|s| s.edit().opacity = 0.65);
+    e.copy_content(true, false);
+    assert!(e.state.current().items.is_empty());
+    e.paste_layer();
+    assert_eq!(e.state.current().opacity, 0.65);
+    assert_eq!(e.state.current().items.len(), 2);
+    fingers(&mut e, 3, Phase::Down, 0., 80., 70.);
+    for dx in [130., 0., 130.] {
+        contact(&mut e, Phase::Move, 1, 40. + dx, 80., 80.)
+    }
+    fingers(&mut e, 3, Phase::Up, 0., 80., 90.);
+    assert_eq!(e.state.current().items.len(), 2);
+    fingers(&mut e, 3, Phase::Down, 0., 80., 100.);
+    for dx in [50., 0., 50.] {
+        fingers(&mut e, 3, Phase::Move, dx, 80., 110.)
+    }
+    fingers(&mut e, 3, Phase::Up, 50., 80., 140.);
+    assert_eq!(e.state.current().items.len(), 1);
+    assert!(e.state.current().items[0].mask());
+    fingers(&mut e, 2, Phase::Down, 0., 80., 155.);
+    fingers(&mut e, 2, Phase::Up, 0., 80., 165.);
+    assert_eq!(e.state.current().items.len(), 2);
+    e.state.selected = Some(0);
+    e.copy_content(true, true);
+    e.paste_layer();
+    assert_eq!(e.state.current().items.len(), 1);
+    assert_eq!(e.state.current().items[0].kind, "ink");
+}
+
+#[test]
+fn gesture_switch_and_ink_handoff() {
+    let mut e = editor();
+    e.pen.gestures = false;
+    e.finger_ink = true;
+    fingers(&mut e, 4, Phase::Down, 0., 40., 0.);
+    fingers(&mut e, 4, Phase::Up, 0., 40., 20.);
+    assert!(e.panels);
+    assert!(e.state.current().items.is_empty());
+    fingers(&mut e, 2, Phase::Down, 0., 40., 30.);
+    assert!(!e.tick(0.6));
+    fingers(&mut e, 2, Phase::Up, 0., 40., 100.);
+    assert_eq!(e.state.doc.name, "Alpine Lake");
 }

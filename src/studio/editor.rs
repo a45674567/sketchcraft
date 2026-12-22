@@ -16,6 +16,10 @@ pub enum Panel {
     Export,
     Brush,
     Quick,
+    Actions,
+    Snap,
+    Pen,
+    Clipboard,
     Layers,
     Color,
     New,
@@ -68,25 +72,17 @@ enum Drag {
     View(Point, Point, f64, f64),
     Move(Point, Mark),
     Node(usize, usize, Mark),
-    Curve(Node),
+    Curve(Node, Point),
+    Pick(bool),
 }
-#[derive(Default)]
-struct Fingers {
-    points: BTreeMap<i32, Point>,
-    max: usize,
-    peak: f64,
-    turns: usize,
-    displacement: Vec2,
-    next_repeat: f64,
-    repeated: bool,
-    moved: bool,
-    start: f64,
-    origin: Point,
-    anchor: Point,
-    span: Vec2,
-    zoom: f64,
-    angle: f64,
-}
+mod gestures;
+mod prediction;
+mod snapping;
+mod wheel;
+use gestures::{Fingers, Picker};
+pub use gestures::{PenSettings, SideButton};
+pub use snapping::Snapping;
+pub(crate) use wheel::SECTORS;
 pub struct Editor {
     view_next: bool,
     preserve_recovery: bool,
@@ -104,7 +100,21 @@ pub struct Editor {
     pub width: f64,
     pub alpha: f64,
     pub smoothing: f64,
-    pub grid: f64,
+    pub snap: Snapping,
+    targets: snapping::Targets,
+    pub pen: PenSettings,
+    pub prediction_source: &'static str,
+    predicted: Option<Sample>,
+    predicted_at: f64,
+    finger_owner: Option<(i32, Point)>,
+    wheel: Option<wheel::Wheel>,
+    pub(crate) aim: Option<usize>,
+    picker: Option<Picker>,
+    original: Option<Drag>,
+    rest: Option<Point>,
+    ink_moved: bool,
+    hover_until: f64,
+    temporary_erase: bool,
     pub color: [u8; 3],
     pub zoom: f64,
     pub angle: f64,
@@ -125,7 +135,7 @@ pub struct Editor {
     pub next_name: String,
     pub finger_ink: bool,
     pub pressure: f64,
-    pub clipboard: Option<Vec<Arc<Mark>>>,
+    pub clipboard: Option<Layer>,
     pub events: Vec<Event>,
     pub fit_next: bool,
     pub first: Vec<Node>,
@@ -147,7 +157,11 @@ struct Preferences {
     width: f64,
     alpha: f64,
     color: [u8; 3],
+    #[serde(default, skip_serializing)]
     grid: f64,
+    snap: Option<Snapping>,
+    #[serde(default)]
+    pen: PenSettings,
 }
 impl Editor {
     pub fn new(dir: PathBuf) -> Self {
@@ -181,7 +195,21 @@ impl Editor {
             width: 8.,
             alpha: 1.,
             smoothing: 0.3,
-            grid: 0.,
+            snap: Snapping::default(),
+            targets: Default::default(),
+            pen: PenSettings::default(),
+            prediction_source: "Waiting for pen",
+            predicted: None,
+            predicted_at: 0.,
+            finger_owner: None,
+            wheel: None,
+            aim: None,
+            picker: None,
+            original: None,
+            rest: None,
+            ink_moved: false,
+            hover_until: 0.,
+            temporary_erase: false,
             color: [24, 58, 67],
             zoom: 1.,
             angle: 0.,
@@ -227,7 +255,19 @@ impl Editor {
             editor.width = p.width.clamp(1., 256.);
             editor.alpha = p.alpha.clamp(0.01, 1.);
             editor.color = p.color;
-            editor.grid = p.grid.clamp(0., 1024.).round();
+            editor.pen = p.pen;
+            editor.snap = p
+                .snap
+                .unwrap_or_else(|| {
+                    let enabled = p.grid > 0.;
+                    Snapping {
+                        show: enabled,
+                        grid: enabled,
+                        step: if enabled { p.grid.round() as u16 } else { 25 },
+                        ..Default::default()
+                    }
+                })
+                .checked();
         }
         editor
     }
@@ -242,7 +282,9 @@ impl Editor {
             width: self.width,
             alpha: self.alpha,
             color: self.color,
-            grid: self.grid,
+            grid: 0.,
+            snap: Some(self.snap),
+            pen: self.pen,
         };
         if let Ok(data) = serde_json::to_vec(&prefs) {
             let _ = files::save(&self.dir.join(".settings.json"), &data);
@@ -315,6 +357,14 @@ impl Editor {
         self.status = "Drag up to zoom, sideways to rotate".into();
     }
     pub fn cancel(&mut self) {
+        self.wheel = None;
+        self.aim = None;
+        self.original = None;
+        self.picker = None;
+        self.finger_owner = None;
+        self.predicted = None;
+        self.rest = None;
+        self.temporary_erase = false;
         self.view_next = false;
         self.owner = None;
         self.drag = None;
@@ -324,6 +374,7 @@ impl Editor {
         self.fingers = Fingers::default()
     }
     fn changed(&mut self) {
+        self.targets.take();
         self.cancel();
         self.first.clear();
         self.dirty = true;
@@ -430,7 +481,7 @@ impl Editor {
             }
         }
     }
-    fn down(&mut self, s: Sample, barrel: bool) -> Result<()> {
+    fn down(&mut self, s: Sample, barrel: bool, eraser: bool) -> Result<()> {
         let p = Point::new(s[0], s[1]);
         let world = self.camera().inverse() * p;
         let (x, y) = (world.x, world.y);
@@ -438,7 +489,27 @@ impl Editor {
             self.drag = Some(Drag::View(p, world, self.zoom, self.angle));
             return Ok(());
         }
-        let t = if barrel { "erase" } else { self.tool };
+        let t = if eraser {
+            self.temporary_erase = true;
+            "erase"
+        } else if barrel {
+            match self.pen.button {
+                SideButton::Actions => {
+                    self.cancel();
+                    self.panel = Panel::Actions;
+                    return Ok(());
+                }
+                SideButton::Pan => "hand",
+                SideButton::Picker => "picker",
+                SideButton::Erase => {
+                    self.temporary_erase = true;
+                    "erase"
+                }
+                SideButton::Ignore => self.tool,
+            }
+        } else {
+            self.tool
+        };
         if t == "hand" {
             self.drag = Some(Drag::Pan(p, self.offset));
             return Ok(());
@@ -452,10 +523,8 @@ impl Editor {
                 return Err("Choose a point on the paper".into());
             }
             if t == "picker" {
-                let img = raster::render(&self.state.doc, true)?;
-                self.color
-                    .copy_from_slice(&img.get_pixel(x as u32, y as u32).0[..3]);
-                self.tool("ink")
+                self.begin_sample(p)?;
+                self.drag = Some(Drag::Pick(!barrel));
             } else if self.writable() {
                 self.append(raster::flood(
                     &self.state.doc,
@@ -502,7 +571,8 @@ impl Editor {
             {
                 self.close_curve()
             } else {
-                self.drag = Some(Drag::Curve(Node::corner([x, y])))
+                let target = self.magnet(world, self.state.selection().map(|m| m.id));
+                self.drag = Some(Drag::Curve(Node::corner([target.x, target.y]), world))
             }
         } else {
             let mut a = s;
@@ -510,7 +580,13 @@ impl Editor {
             a[1] = y;
             self.held_at = None;
             self.drag = Some(Drag::Ink(t, vec![a]));
-            if matches!(t, "ink" | "pencil" | "marker" | "paint" | "soft") {
+            self.rest = Some(p);
+            self.ink_moved = false;
+            if self.finger_owner.is_none()
+                && self.pen.hold
+                && !barrel
+                && matches!(t, "ink" | "pencil" | "marker" | "paint" | "soft")
+            {
                 self.deadline = Some(self.time + 0.5)
             }
         }
@@ -521,6 +597,10 @@ impl Editor {
         let world = self.camera().inverse() * point;
         s[0] = world.x;
         s[1] = world.y;
+        if self.held_at.is_some_and(|p| p.distance(point) > 12.) {
+            self.drag = self.original.take();
+            self.held_at = None;
+        }
         let Some(mut drag) = self.drag.take() else {
             return Ok(());
         };
@@ -535,6 +615,12 @@ impl Editor {
                 );
                 if finish {
                     self.status = "Ready".into()
+                }
+            }
+            Drag::Pick(switch) => {
+                self.sample_at(point, finish);
+                if finish && *switch {
+                    self.tool("ink")
                 }
             }
             Drag::Pan(p, o) => self.offset = *o + (point - *p),
@@ -562,6 +648,11 @@ impl Editor {
                     }
                     return Ok(());
                 }
+                let q = if *h == 0 {
+                    m.transform().inverse() * self.magnet(world, Some(m.id))
+                } else {
+                    q
+                };
                 next.nodes[*i].drag(*h, [q.x, q.y]);
                 next.curve()?;
                 if finish {
@@ -570,10 +661,11 @@ impl Editor {
                     self.preview = Some(next)
                 }
             }
-            Drag::Curve(node) => {
-                if Point::new(node.p[0], node.p[1]).distance(world) * self.zoom > 2. {
+            Drag::Curve(node, down) => {
+                let delta = world - *down;
+                if delta.hypot() * self.zoom > 2. {
                     node.smooth = true;
-                    node.drag(2, [world.x, world.y])
+                    node.drag(2, [node.p[0] + delta.x, node.p[1] + delta.y])
                 }
                 if finish {
                     let mut nodes = self.first.clone();
@@ -611,8 +703,12 @@ impl Editor {
                     && (world.x - last[0]).hypot(world.y - last[1]) * self.zoom > 0.2
                 {
                     points.push(s);
-                    if self.recognize && matches!(*kind, "ink" | "marker" | "pencil") {
-                        self.deadline = Some(self.time + self.delay)
+                    if self.rest.is_none_or(|p| p.distance(point) > 4.) {
+                        self.ink_moved = true;
+                        self.rest = Some(point);
+                        self.deadline = (self.recognize
+                            && matches!(*kind, "ink" | "marker" | "pencil"))
+                        .then_some(self.time + self.delay);
                     }
                 }
                 if finish {
@@ -653,14 +749,23 @@ impl Editor {
                         self.append(m);
                         return Ok(());
                     }
+                    let pts = if matches!(*kind, "line" | "ellipse" | "rect") {
+                        self.fit_shape(kind, points).to_vec()
+                    } else {
+                        std::mem::take(points)
+                    };
                     let m = Mark::stroke(
                         kind,
-                        std::mem::take(points),
+                        pts,
                         &self.hex(),
-                        self.width,
-                        alpha,
+                        if self.temporary_erase {
+                            38.
+                        } else {
+                            self.width
+                        },
+                        if self.temporary_erase { 1. } else { alpha },
                         self.smoothing,
-                        self.grid,
+                        0.,
                     )?;
                     self.append(m)
                 }
@@ -673,168 +778,14 @@ impl Editor {
         }
         Ok(())
     }
-    pub fn timed(&self) -> bool {
-        self.deadline.is_some()
-            || (!self.fingers.moved
-                && self.fingers.max > 0
-                && !(self.fingers.max == 1 && self.fingers.repeated)
-                && self.fingers.max == self.fingers.points.len())
-    }
-    pub fn tick(&mut self, now: f64) -> bool {
-        self.time = now;
-        if self.deadline.is_some_and(|deadline| now >= deadline) {
-            self.deadline = None;
-            if let Some(Drag::Ink(kind, points)) = &self.drag {
-                if points.len() == 1 {
-                    self.quick_center = self.cursor;
-                    self.panel = Panel::Quick;
-                    self.cancel();
-                    return true;
-                }
-                if self.recognize && matches!(*kind, "ink" | "marker" | "pencil") {
-                    if let Some((t, p)) = super::shapes::recognize(points, self.zoom) {
-                        self.held_at = self.cursor;
-                        self.drag = Some(Drag::Ink(t, p));
-                        return true;
-                    }
-                }
-            }
-        }
-        if !self.fingers.moved
-            && self.fingers.max == self.fingers.points.len()
-            && now >= self.fingers.next_repeat
-        {
-            if matches!(self.fingers.max, 2 | 3) {
-                let mut fingers = std::mem::take(&mut self.fingers);
-                self.undo(fingers.max == 3);
-                fingers.repeated = true;
-                fingers.next_repeat = now + 0.125;
-                self.fingers = fingers;
-                return true;
-            }
-            if self.fingers.max == 1 && !self.fingers.repeated {
-                self.fingers.repeated = true;
-                let p = self.fingers.anchor;
-                if p.x >= 0.
-                    && p.y >= 0.
-                    && p.x < self.state.doc.width as f64
-                    && p.y < self.state.doc.height as f64
-                {
-                    if let Ok(img) = raster::render(&self.state.doc, true) {
-                        self.color
-                            .copy_from_slice(&img.get_pixel(p.x as u32, p.y as u32).0[..3]);
-                        self.status = "Color sampled".into();
-                        return true;
-                    }
-                }
-            }
-        }
-        false
-    }
-    fn touch(&mut self, c: Contact, p: Point) {
-        let mut g = std::mem::take(&mut self.fingers);
-        if c.phase == Phase::Down {
-            if g.points.is_empty() {
-                g.start = c.sample[5];
-                g.origin = p;
-                g.anchor = self.camera().inverse() * p;
-            }
-            g.points.insert(c.id, p);
-            g.max = g.max.max(g.points.len());
-            g.next_repeat = self.time + 0.48;
-            if g.max >= 3 {
-                g.origin = Point::ORIGIN
-                    + g.points.values().map(|q| q.to_vec2()).sum::<Vec2>() / g.max as f64;
-            }
-            if g.points.len() == 2 {
-                let mut it = g.points.values();
-                let a = *it.next().unwrap();
-                let b = *it.next().unwrap();
-                g.span = b - a;
-                g.origin = a.midpoint(b);
-                g.anchor = self.camera().inverse() * g.origin;
-                g.zoom = self.zoom;
-                g.angle = self.angle;
-            }
-        } else if c.phase == Phase::Move {
-            if let Some(q) = g.points.get_mut(&c.id) {
-                *q = p
-            }
-            if g.points.len() == g.max && g.max > 0 {
-                if g.max == 1 {
-                    if g.origin.distance(p) > 5. {
-                        g.moved = true;
-                        self.anchor(p, g.anchor, self.zoom, self.angle)
-                    }
-                } else if g.max == 2 {
-                    let mut it = g.points.values();
-                    let a = *it.next().unwrap();
-                    let b = *it.next().unwrap();
-                    let span = b - a;
-                    let center = a.midpoint(b);
-                    if (span - g.span).hypot() + center.distance(g.origin) > 7. {
-                        g.moved = true;
-                        self.anchor(
-                            center,
-                            g.anchor,
-                            g.zoom * span.hypot() / g.span.hypot().max(1.),
-                            g.angle + span.atan2() - g.span.atan2(),
-                        )
-                    }
-                } else {
-                    g.displacement = g.points.values().map(|q| q.to_vec2()).sum::<Vec2>()
-                        / g.max as f64
-                        - g.origin.to_vec2();
-                    if g.displacement.hypot() > 9. {
-                        g.moved = true
-                    }
-                    let delta = g.displacement.x - g.peak;
-                    if delta.abs() > 32. {
-                        if g.turns == 0 || delta.signum() != g.span.x.signum() {
-                            g.turns += 1
-                        }
-                        g.span.x = delta;
-                        g.peak = g.displacement.x;
-                    }
-                }
-            }
-        } else if c.phase == Phase::Up {
-            g.points.remove(&c.id);
-            if g.points.is_empty() {
-                if g.repeated {
-                    return;
-                }
-                if g.max == 3 && g.moved {
-                    if g.turns >= 3 && g.displacement.y.abs() < 40. && self.writable() {
-                        self.change(|s| {
-                            s.edit().items.retain(|m| m.mask());
-                            s.selected = None
-                        })
-                    } else if g.displacement.y > 55.
-                        && g.displacement.y > g.displacement.x.abs() * 1.3
-                    {
-                        self.panel = Panel::Layers
-                    }
-                    return;
-                }
-                if c.sample[5] - g.start < 340. {
-                    if !g.moved {
-                        match g.max {
-                            2 => self.undo(false),
-                            3 => self.undo(true),
-                            4 => self.panels = !self.panels,
-                            _ => (),
-                        }
-                    } else if g.max == 2 && self.zoom < g.zoom * 0.55 {
-                        self.fit()
-                    }
-                }
-                return;
-            }
-        }
-        self.fingers = g;
-    }
     pub fn interrupt(&mut self) {
+        if self.panel == Panel::Quick {
+            self.panel = Panel::None
+        }
+        if let Some(Drag::View(p, q, z, a)) = self.drag {
+            self.anchor(p, q, z, a)
+        }
+        self.hover_until = 0.;
         self.barrel = false;
         self.cursor = None;
         self.cancel();
@@ -848,7 +799,10 @@ impl Editor {
         }
         self.events.push(Event::PointerGone);
     }
-    pub fn contact(&mut self, mut c: Contact) {
+    pub fn contact(&mut self, c: Contact) {
+        self.input(c, false)
+    }
+    pub(super) fn input(&mut self, mut c: Contact, eraser: bool) {
         let p = Point::new(c.sample[0], c.sample[1]);
         let pos = Pos2::new(p.x as f32, p.y as f32);
         if c.phase == Phase::Cancel {
@@ -856,6 +810,7 @@ impl Editor {
             return;
         }
         if c.phase == Phase::Leave {
+            self.hover_until = 0.;
             self.cursor = None;
             self.barrel = false;
             self.events.push(Event::PointerGone);
@@ -864,11 +819,32 @@ impl Editor {
         if c.phase == Phase::Hover {
             self.cursor = Some(p);
             self.events.push(Event::PointerMoved(pos));
-            if c.barrel && !self.barrel && self.owner.is_none() {
-                self.quick_center = Some(p);
-                self.panel = Panel::Quick
+            self.hover_until = self.time + 0.18;
+            // Trigger on release so a held button can still modify the next stroke.
+            if self.barrel
+                && !c.barrel
+                && self.pen.radial
+                && self.owner.is_none()
+                && self.stage.contains(p)
+                && self.ui_owner.is_none()
+                && self.fingers.points.is_empty()
+            {
+                if self.panel == Panel::None {
+                    self.quick_center = Some(p);
+                    self.panel = Panel::Quick
+                } else if self.panel == Panel::Quick {
+                    self.cancel();
+                    self.panel = Panel::None
+                }
             }
-            self.barrel = c.barrel;
+            self.barrel = c.barrel && self.owner.is_none();
+            return;
+        }
+        if !c.finger && c.phase == Phase::Down {
+            self.barrel = false
+        }
+        if self.panel == Panel::Quick && self.ui_owner.is_none() {
+            self.on_wheel(c, p);
             return;
         }
         if self.ui_owner == Some(c.id)
@@ -895,23 +871,52 @@ impl Editor {
         if self.ui_owner.is_some() {
             return;
         }
-        if c.finger && !self.finger_ink {
-            if self.owner.is_none() && self.cursor.is_none() {
-                self.touch(c, p)
+        if c.finger {
+            if let Some((id, first)) = self.finger_owner {
+                if id == c.id && c.phase == Phase::Move {
+                    self.finger_owner = Some((id, p))
+                }
+                if id != c.id {
+                    if c.phase == Phase::Down {
+                        self.cancel();
+                        self.touch(Contact { id, ..c }, first, false);
+                        self.touch(c, p, false)
+                    }
+                    return;
+                }
+            } else {
+                if self.owner.is_some() {
+                    return;
+                }
+                let guarded = self.pen.guard && self.time < self.hover_until;
+                if guarded && !self.pen.hover_pan && self.fingers.points.is_empty() {
+                    return;
+                }
+                if guarded || !self.finger_ink || !self.fingers.points.is_empty() {
+                    self.touch(c, p, guarded);
+                    return;
+                }
+                if c.phase != Phase::Down {
+                    return;
+                }
+                self.finger_owner = Some((c.id, p))
             }
-            return;
-        }
-        if c.finger && self.cursor.is_some() {
-            return;
-        }
-        if !c.finger {
+        } else {
+            if c.phase == Phase::Down
+                && (self.finger_owner.is_some() || !self.fingers.points.is_empty())
+            {
+                self.cancel()
+            }
             self.cursor = Some(p);
-            self.fingers = Default::default()
+            self.predicted = None;
+            if c.phase == Phase::Up {
+                self.hover_until = self.time + 0.1
+            }
         }
         c.sample[2] = c.sample[2].clamp(0., 1.).powf(self.pressure);
         let result = if c.phase == Phase::Down && self.owner.is_none() {
             self.owner = Some(c.id);
-            self.down(c.sample, c.barrel)
+            self.down(c.sample, c.barrel, eraser)
         } else if self.owner == Some(c.id) {
             if c.phase == Phase::Up {
                 self.deadline = None;
@@ -921,6 +926,13 @@ impl Editor {
         } else {
             Ok(())
         };
+        if c.phase == Phase::Up && self.owner.is_none() {
+            self.deadline = None;
+            self.finger_owner = None;
+            self.temporary_erase = false;
+            self.held_at = None;
+            self.original = None;
+        }
         if let Err(e) = result {
             self.status = e;
             self.cancel()
@@ -976,12 +988,12 @@ impl Editor {
             let d = if matches!(*kind, "line" | "rect" | "ellipse") {
                 Mark::stroke(
                     kind,
-                    vec![points[0], points[points.len() - 1]],
+                    self.fit_shape(kind, points).to_vec(),
                     &self.hex(),
                     self.width,
                     self.alpha,
                     0.,
-                    self.grid,
+                    0.,
                 )
                 .ok()
                 .and_then(|m| m.d)
@@ -991,8 +1003,14 @@ impl Editor {
             Some(gpu::Live {
                 layer: self.state.layer,
                 kind: kind.to_string(),
-                width: self.width,
-                alpha: if *kind == "marker" {
+                width: if self.temporary_erase {
+                    38.
+                } else {
+                    self.width
+                },
+                alpha: if self.temporary_erase {
+                    1.
+                } else if *kind == "marker" {
                     self.alpha as f32 * 0.4
                 } else {
                     self.alpha as f32
@@ -1002,7 +1020,7 @@ impl Editor {
                 offset: 0,
                 seed: 721,
                 points: points.clone(),
-                prediction: None,
+                prediction: self.prediction(),
                 d,
             })
         } else {
